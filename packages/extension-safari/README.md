@@ -20,13 +20,17 @@ so none of it can work in Safari. This shell therefore ships **no
 background at all** and no `bookmarks`/`alarms` permissions. What works:
 
 - **Save this page** — popup-direct save to GitHub (same code path as
-  Chrome/Firefox; the popup never depended on the background).
+  Chrome/Firefox; the popup never depended on the background), with
+  **tags**: type them in the popup before saving, or reopen the popup on a
+  saved page to edit its tags.
 - **Save all tabs** — batched save into a `Session YYYY-MM-DD` folder
   (`tabs` permission requested on demand).
 - **Options** — PAT/repo/branch setup, validation, strip-tracking-params.
 - **Everything else via the web UI** — search, tags, bulk ops, trash,
-  export at https://paperhurts.github.io/gitmarks/ (the popup footer
-  links to it).
+  export. The popup footer opens a copy bundled in the extension
+  (`web/index.html`) that uses the settings you entered in the extension,
+  so there is no second setup. The public site
+  (https://paperhurts.github.io/gitmarks/) still works with its own setup.
 
 What does NOT work on Safari: bookmarks saved from other browsers do not
 appear in Safari's native bookmarks, and bookmarking inside Safari's own
@@ -43,7 +47,10 @@ pnpm --filter @gitmarks/extension-safari build
 ```
 
 Produces a converter-ready web extension in
-`packages/extension-safari/dist/` (manifest, popup, options, icons).
+`packages/extension-safari/dist/` (manifest, popup, options, icons, and the
+bundled web UI under `web/`). The build needs `@gitmarks/core` and
+`@gitmarks/web` built first — from a fresh clone run `pnpm install` then
+`pnpm build` once (builds everything in order).
 
 ## Convert + run (macOS only)
 
@@ -121,7 +128,19 @@ needs a manual pass after converting:
 - [ ] **Save all tabs:** several http(s) tabs open → **Save all tabs** →
       `✓ saved N tabs`, one batched commit under `Session YYYY-MM-DD`.
       First click prompts for the optional `tabs` permission.
-- [ ] Popup footer **"Open web UI ↗"** opens the web UI in a new tab.
+- [ ] **Tags:** on an unsaved page, type a tag + Enter (chip appears), add
+      a second with a comma, save. The entry in `bookmarks.json` has both
+      tags. Reopen the popup on that page → "Already saved", chips
+      prefilled, button reads **Update tags**; remove one → one commit,
+      no duplicate entry.
+- [ ] Popup footer **"Open web UI ↗"** opens the bundled web UI
+      (`safari-web-extension://<id>/web/index.html`) in a new tab. It
+      lists your bookmarks with **no PAT form** and no **Sign out**
+      button. Before setup it shows "gitmarks isn't set up yet" with
+      **Open gitmarks settings** (which opens the options page).
+- [ ] In the bundled web UI, add a tag to a bookmark via bulk actions →
+      one commit lands (proves writes work from the extension page under
+      the manifest CSP).
 
 **Expected absences (not failures):**
 
@@ -140,6 +159,7 @@ packages/extension-safari/
 ├── vite.config.ts            # plain Vite, popup + options entries only
 ├── scripts/copy-html.mjs     # pulls popup.html/options.html from extension-shared
 ├── scripts/copy-manifest.mjs # copies manifest.json + icons/ into dist/
+│                             # (build then runs ../../scripts/copy-web.mjs → dist/web/)
 ├── src/
 │   ├── popup.ts              # → @gitmarks/extension-shared/popup
 │   └── options.ts            # → @gitmarks/extension-shared/options
