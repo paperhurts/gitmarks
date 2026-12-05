@@ -123,8 +123,10 @@ together.
 ## Releases
 
 ### Release checklist (any version)
-1. Bump `version` in `packages/extension-chrome/manifest.config.ts` **and**
-   `packages/extension-firefox/manifest.json` (keep them equal).
+1. Bump `version` in `packages/extension-chrome/manifest.config.ts`,
+   `packages/extension-firefox/manifest.json` **and**
+   `packages/extension-safari/manifest.json` (keep them equal; Safari is
+   built from source, not uploaded to a store).
 2. From a clean checkout of the release commit, build both:
    `pnpm install --frozen-lockfile && pnpm build`.
 3. Zip the *contents* of `packages/extension-chrome/dist/` →
