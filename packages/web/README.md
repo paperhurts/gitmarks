@@ -10,7 +10,7 @@ API; no server.
 pnpm --filter @gitmarks/web dev
 ```
 
-The dev server runs at `http://localhost:5173/`. Hash routes:
+The dev server runs at `http://localhost:5120/`. Hash routes:
 
 - `#/setup` — PAT + owner + repo + branch entry, with a Validate step
 - `#/` — list page (search + tag filter sidebar)
@@ -32,7 +32,7 @@ works under any path — drop the folder onto GitHub Pages or Cloudflare Pages.
 
 After running `pnpm --filter @gitmarks/web dev`:
 
-- [ ] Open `http://localhost:5173/` — the app redirects to `#/setup`.
+- [ ] Open `http://localhost:5120/` — the app redirects to `#/setup`.
 - [ ] Enter a valid fine-grained PAT (Contents: read/write on your bookmarks
       repo), owner, repo, branch. Click **Validate** → green confirmation.
 - [ ] Click **Save** → the app redirects to the list view.
@@ -69,6 +69,17 @@ Web UI scope, today:
 - Multi-select + bulk operations (add tag, remove tag, set folder, move to trash)
 - Trash view with restore
 - Netscape HTML export
+- Duplicate cleanup (notice on the list page when entries share a URL)
+
+## Two places it runs
+
+- **Public site** (GitHub Pages): settings are entered on `#/setup` and kept in
+  this site's `localStorage`.
+- **Inside the extension** (`web/index.html`, opened from the popup's
+  "Open web UI ↗"): each extension build copies this package's `dist/` in
+  (`scripts/copy-web.mjs`). There the page detects the extension origin and reads
+  the extension's own saved settings, so you set up once. The PAT form is
+  replaced by a pointer to the extension's settings page, and Sign out is hidden.
 
 ## Architecture
 

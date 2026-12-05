@@ -5,14 +5,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project status
 
 Six packages are merged to main and working:
-- `@gitmarks/core` (`packages/core/`) — schemas, GitHub Contents API client with optimistic concurrency, ULID/URL helpers (incl. opt-in tracking-param stripping), pure mutation helpers (incl. batched `addBookmarks`), example fixtures. 83 unit tests.
-- `@gitmarks/extension-shared` (`packages/extension-shared/`) — canonical owner of the cross-browser extension code: popup, options, background, all of `src/lib/`, and the chrome/browser stub. 119 unit tests live here. Consumed by the browser shells via `workspace:*` (Chrome/Firefox use background+popup+options; Safari popup+options only). Uses `browser.*` via `webextension-polyfill`.
+- `@gitmarks/core` (`packages/core/`) — schemas, GitHub Contents API client with optimistic concurrency, ULID/URL helpers (incl. opt-in tracking-param stripping), pure mutation helpers (incl. batched `addBookmarks`), tag helpers (`normalizeTag`/`canonicalTag`/`mergeTags`), example fixtures. 95 unit tests.
+- `@gitmarks/extension-shared` (`packages/extension-shared/`) — canonical owner of the cross-browser extension code: popup, options, background, all of `src/lib/`, and the chrome/browser stub. 159 unit tests live here. Consumed by the browser shells via `workspace:*` (Chrome/Firefox use background+popup+options; Safari popup+options only). Uses `browser.*` via `webextension-polyfill`.
 - `@gitmarks/extension-chrome` (`packages/extension-chrome/`) — Chrome MV3 shell. Manifest + Vite/crxjs build + Playwright e2e (4 passing, 2 skipped — see issue history for the activeTab/Playwright limitation). Source files are thin entries that re-export from `extension-shared` via its `exports` map.
 - `@gitmarks/extension-firefox` (`packages/extension-firefox/`) — Firefox MV3 shell. Manifest + plain Vite build + manual smoke test (Playwright Firefox doesn't reliably drive WebExtensions). Targets Firefox 121+. **Firefox does NOT support `background.service_worker`** — its manifest uses an event-page background (`background.scripts` + `type: module`) running the same `background.ts` bundle; Chrome's manifest uses `service_worker` (issue #64). Load via `about:debugging` → "Load Temporary Add-on".
-- `@gitmarks/extension-safari` (`packages/extension-safari/`) — Safari shell, **save-only client**: Safari does NOT implement `browser.bookmarks`, so this shell ships no background at all (no listeners/reconcile/apply-remote/poll — all of that exists to sync the native tree) and no `bookmarks`/`alarms` permissions. Popup save, save-all-tabs, and options work unchanged; management happens in the web UI. Plain Vite build (popup + options entries only) produces a converter-ready `dist/`; the Xcode conversion (`xcrun safari-web-extension-converter`), signing, and manual smoke test are macOS-only — steps in its README. Generated `xcode/` dir is git-ignored.
-- `@gitmarks/web` (`packages/web/`) — Vite + React + Tailwind SPA. List, search, tag management, bulk operations, trash, Netscape HTML export. Talks directly to GitHub via `@gitmarks/core`. Hash routing (`#/setup`, `#/`, `#/tags`, `#/trash`). 109 unit + component tests.
+- `@gitmarks/extension-safari` (`packages/extension-safari/`) — Safari shell, **save-only client**: Safari does NOT implement `browser.bookmarks`, so this shell ships no background at all (no listeners/reconcile/apply-remote/poll — all of that exists to sync the native tree) and no `bookmarks`/`alarms` permissions. Popup save (with tags), save-all-tabs, and options work unchanged; management happens in the web UI, bundled at `web/index.html` like the other shells. Plain Vite build (popup + options entries only, plus the `copy-web.mjs` step) produces a converter-ready `dist/`; the Xcode conversion (`xcrun safari-web-extension-converter`), signing, and manual smoke test are macOS-only — steps in its README. Generated `xcode/` dir is git-ignored.
+- `@gitmarks/web` (`packages/web/`) — Vite + React + Tailwind SPA. List, search, tag management, bulk operations, trash, Netscape HTML export. Talks directly to GitHub via `@gitmarks/core`. Hash routing (`#/setup`, `#/`, `#/tags`, `#/trash`). Also bundled into each extension at `web/index.html` (see "Bundled web UI" below). 132 unit + component tests.
 
-Total: 311 unit + component tests across the monorepo, plus 6 Playwright e2e (4 passing, 2 skipped) in the Chrome shell. The web UI is auto-deployed to GitHub Pages by `.github/workflows/deploy-web.yml` on every push to `main` that touches `packages/web/**` or `packages/core/**`.
+Total: 386 unit + component tests across the monorepo, plus 11 Playwright e2e (9 passing, 2 skipped) in the Chrome shell. The web UI is auto-deployed to GitHub Pages by `.github/workflows/deploy-web.yml` on every push to `main` that touches `packages/web/**` or `packages/core/**`.
 
 Pending packages: none — all roadmap packages exist. Safari's macOS-side conversion + smoke test remain outstanding (needs a Mac).
 
@@ -26,7 +26,7 @@ Pending packages: none — all roadmap packages exist. Safari's macOS-side conve
 
 These are spec-level constraints; don't violate without an explicit discussion:
 
-- **No server, ever.** Clients talk to GitHub REST API directly. PAT lives client-side (`chrome.storage.local`, `localStorage`).
+- **No server, ever.** Clients talk to GitHub REST API directly. PAT lives client-side (`chrome.storage.local`, `localStorage`). The web UI bundled in the extension reads the extension's `storage.local` settings directly — it never keeps its own copy.
 - **The user's private GitHub repo is the single source of truth.** Git history is the audit log. No client-side encryption (would defeat human-readable history).
 - **Optimistic concurrency** via GitHub file SHA. 409/422 → refetch → replay mutation → retry (up to 3, exponential backoff). Soft deletes (tombstones, GC'd after 30 days) eliminate most conflicts.
 - **Sync model:** event-driven push for local changes (500ms debounce, batched), 5-minute poll for remote (`chrome.alarms` + `If-None-Match` so 304s don't burn rate limit).
@@ -36,7 +36,7 @@ These are spec-level constraints; don't violate without an explicit discussion:
 - **URL safety:** Bookmark URLs are checked against an allowlist of safe schemes (`isSafeBookmarkUrl` in `@gitmarks/core`) at every write or render boundary: (a) popup save in `buildBookmark` (throws); (b) the SW listener path in `applyBatch` create + update branches (skip + warn); (c) reconcile's `remoteByUrl` construction (filters unsafe remote entries before they reach the local tree or the idMap); (d) reconcile's `localOnly` upload loop (filters unsafe local entries before pushing to GitHub); (e) the `apply-remote` boundary that writes remote entries into `browser.bookmarks` (skip + warn); (f) the web UI's `BookmarkRow` render (turns unsafe URLs into non-clickable italic spans with a tooltip). Unsafe schemes (`javascript:`, `data:`, etc.) are rejected/skipped everywhere bookmarks cross a trust boundary.
 - **Remote file validation:** `useGitmarksData` re-validates `bookmarks.json` and `tags.json` through Zod (`bookmarksFileSchema` / `tagsFileSchema`) after reading from GitHub. Malformed remote data surfaces as an error rather than rendering attacker-controlled fields.
 - **Tag color guard:** `TagChip` regex-validates the color string before placing it into a CSS `style` object; malformed colors fall back to a default.
-- **CSP:** Both extension manifests carry an explicit `content_security_policy.extension_pages` restricting `connect-src` to `'self' https://api.github.com`, disallowing inline scripts. The web UI's `<meta>` CSP is injected by a Vite plugin scoped to `apply: "build"` only (running it in dev would block Vite's HMR WebSocket); `frame-ancestors` is intentionally omitted because `<meta>` cannot enforce it per CSP3 — clickjacking defense must come from an HTTP header at the hosting layer.
+- **CSP:** Both extension manifests carry an explicit `content_security_policy.extension_pages` restricting `connect-src` to `'self' https://api.github.com`, disallowing inline scripts. That policy also covers the bundled web UI (`web/index.html` is an extension page). The web UI's `<meta>` CSP is injected by a Vite plugin scoped to `apply: "build"` only (running it in dev would block Vite's HMR WebSocket); `frame-ancestors` is intentionally omitted because `<meta>` cannot enforce it per CSP3 — clickjacking defense must come from an HTTP header at the hosting layer.
 
 ## Architecture by package
 
@@ -49,7 +49,7 @@ Pure TypeScript ESM library. No browser APIs, no React. Three layers:
 - **Mutations** (`src/mutate.ts`): pure functions — `addBookmark`, `updateBookmark`, `softDeleteBookmark`, `gcTombstones`. Each takes a `BookmarksFile` and `nowIso`, returns a new file. **Purity is load-bearing** — `GitHubClient.update()` replays these on conflict, so they must not close over external state.
 - **GitHub client** (`src/github/client.ts`): `GitHubClient` class with `read`, `readIfChanged` (ETag-conditional), `write` (create or update), `update` (read → mutate → write with 409/422 replay). DI fetch in the constructor for testability — no `msw` needed.
 
-The public API is curated via `src/index.ts` (21 exports). Anything not exported is internal — never deep-import from this package.
+The public API is curated via `src/index.ts` (25 exports). Anything not exported is internal — never deep-import from this package.
 
 ### `@gitmarks/extension-shared` (`packages/extension-shared/`)
 
@@ -68,15 +68,21 @@ Cross-browser source — owns all popup, options, background, and `src/lib/` mod
   - `reconcile.ts` — merge local tree and remote file by URL on cold start
   - `listeners.ts` — `browser.bookmarks.*` listeners with 500ms global debounce, batched flush
   - `background-core.ts` — dependency-injected `runMaybeReconcile` and `runPollRemoteOnce` (testable orchestration extracted from the SW entry)
-  - `bookmarks-file.ts` — `BOOKMARKS_PATH` + `updateBookmarksOrBootstrap` shared by save-flow, listeners, reconcile
+  - `tag-suggest.ts` — `knownTags` (tags.json keys ∪ tags used on active bookmarks) and `suggestTags` (local ranking: same-host tags, title-word matches, popularity; prefix-filtered by typed text)
+  - `tag-input.ts` — popup chip input (`TagInput`): Enter/comma commits, Enter on empty submits (= save), Backspace removes last; DOM via `createElement`/`textContent` only; chip colors from `tags.json` only if they pass the `#RRGGBB` guard
+  - `bookmarks-file.ts` — `BOOKMARKS_PATH` + `updateBookmarksOrBootstrap` shared by save-flow, listeners, reconcile; every write also runs `gcTombstones(…, TOMBSTONE_TTL_DAYS = 30)` so tombstone GC rides along with normal writes
+  - `web-ui-link.ts` — points the popup's "Open web UI" footer link at the bundled `web/index.html` (opened via `tabs.create`; the public-site href in `popup.html` is only a fallback)
 
 **Popup save vs. SW save** (architectural decision worth noting): the popup constructs its own `GitHubClient` and calls `saveBookmark` directly in the page context. The service worker handles `browser.bookmarks.*` events and the poll alarm. The two paths don't talk via `browser.runtime.sendMessage`. This split is intentional — it makes the popup save reliable (clear page lifecycle) and keeps the SW focused on event-driven work.
+
+**Popup tags** (tag-before-save): the popup reads `bookmarks.json` + `tags.json` on open (Zod-revalidated, best-effort — save works without them) for suggestions, chip colors, and already-saved detection. `saveBookmark` dedupes by normalized URL **inside the mutator** (so a 409 replay sees concurrent edits): an existing active bookmark gets its tags updated (`replaceTags: true` when the popup prefilled them, so removals stick; otherwise a union, so a save made before data loaded can't drop tags) and nothing else changes; otherwise it's added. The popup never writes `tags.json` — new tags exist only on bookmarks until the web UI's tag manager registers/colors them (one write, one commit per save). Tag names keep case; typed tags are canonicalized case-insensitively to an existing spelling. Native-tree edits patch url/title only, so gitmarks-only fields (`tags`, `notes`) survive them (regression test in `listeners.test.ts`).
 
 ### `@gitmarks/extension-chrome`, `@gitmarks/extension-firefox`, `@gitmarks/extension-safari` (shells)
 
 Each is a thin browser-specific shell over `@gitmarks/extension-shared`:
 - Own manifest (Chrome: TS via `@crxjs/vite-plugin defineManifest`; Firefox/Safari: literal `manifest.json` copied into `dist/` post-build by `scripts/copy-manifest.mjs`)
 - Own Vite config (Chrome: `crx({manifest})` plugin; Firefox/Safari: plain multi-entry with `root: "src"` + `outDir: "../dist"`)
+- A post-build `scripts/copy-web.mjs dist` step that copies `packages/web/dist` (index.html + assets, no sourcemaps) into `dist/web/`; each shell devDepends on `@gitmarks/web` so `pnpm -r build` builds the web UI first
 - Own entry files that side-effect-import from `@gitmarks/extension-shared/{background,popup,options}` — except Safari, which has no background entry at all (Safari lacks `browser.bookmarks`, so the whole sync layer is omitted; save-only client)
 - HTML files are copied from `extension-shared/src/` at build time by each shell's `scripts/copy-html.mjs` (git-ignored in the shells)
 - Chrome owns the Playwright e2e suite; Firefox and Safari rely on the manual smoke tests in their READMEs (Safari's additionally requires the macOS `safari-web-extension-converter`/Xcode step)
@@ -93,7 +99,10 @@ Vite + React 18 + Tailwind 3 SPA. Read-side: list, search, tag management. Hash 
 - **Layout** (`src/components/Layout.tsx`): header, nav, status pill (loading/ok/warn/err), Sync-from-GitHub button, Export button.
 - **Bulk operations** (`src/lib/bulk-mutations.ts`, `src/components/BulkActionsBar.tsx`, `src/hooks/useSelection.ts`): multi-select state; bulk add tag / remove tag / set folder / soft-delete; each fires one `client.update` call per action.
 - **Trash** (`src/routes/TrashPage.tsx`, `src/components/TrashList.tsx`): filters `deleted_at != null` within the 30-day GC window; restore clears `deleted_at` via `bulkRestore`.
+- **Duplicate cleanup** (`src/lib/dedupe.ts`, `src/components/DuplicatesNotice.tsx`): when several active entries share a normalized URL, the list page shows a notice; confirming keeps the first entry per URL (file order — the one reconcile maps), merges tags/notes into it, and soft-deletes the rest in one `client.update`. Tombstones (not hard deletes) so each device's next poll removes its local copies. Exists to clean up the pre-#84 reconcile duplication. The Trash page's **Empty trash** (`emptyTrash` = `gcTombstones(file, 0, now)`) then hard-removes tombstones so the file shrinks. (The extension also drops tombstones past 30 days on every write — see `bookmarks-file.ts`.)
 - **Export** (`src/lib/netscape-export.ts`, `src/lib/download.ts`): generates Netscape Bookmark File Format and triggers a browser download via Blob.
+
+**Bundled web UI (no second setup):** the public site (paperhurts.github.io) is a different origin from the extension, so its `localStorage` can't see the PAT the user entered in the extension, and users had to set up twice. Each extension therefore ships the same web build (`base: "./"` + hash routing make it location-independent) at `web/index.html`, and the popup opens that copy. At runtime `isExtensionPage()` (extension protocol + a `storage.local` API) switches `RequireSettings` to `loadExtensionSettings()`, which reads and Zod-validates the extension's `gitmarks:settings` asynchronously. In that mode the PAT form is never shown: `/setup` and the no-settings state render `ExtensionSetupNotice` → `runtime.openOptionsPage()`, and Sign out is hidden (it would clear the extension's own settings). The public site's localStorage path is unchanged.
 
 **Tag rename is decoupled from bookmark refs by design** — `renameTag` only mutates `tags.json`. Bookmark `tags[]` entries still reference the old name until updated by the extension's save path. Per `spec.md` §"`tags.json`": "Separate file so renaming a tag doesn't churn every bookmark."
 
@@ -132,6 +141,7 @@ pnpm --filter @gitmarks/extension-chrome e2e
 7. 🔶 Safari (`safari-web-extension-converter`) — issue [#26](https://github.com/paperhurts/gitmarks/issues/26) — web-extension bundle done (save-only, no `browser.bookmarks` in Safari); Xcode conversion + smoke test pending on macOS
 8. ✅ Bookmark all open tabs in one action — "Save all tabs" popup button, batched single `bookmarks.json` write via `addBookmarks` (dedupe by URL vs active + within batch), groups into a dated `Session YYYY-MM-DD` folder, http(s)-only + `isSafeBookmarkUrl` guard, `tabs` permission — issue [#46](https://github.com/paperhurts/gitmarks/issues/46)
 9. ✅ Popup polish: auto-dismiss ~1.2s after a successful save (`setTimeout(window.close)`); restyle popup to the web UI palette (ink/cyan/magenta, mono font, magenta wordmark)
+10. ✅ Popup tags (tag before saving): chip input with local suggestions (domain memory, title words, popularity), `tags.json` colors, already-saved pages prefill + "Update tags" (no duplicate bookmark), tags also apply to "Save all tabs"
 
 For next-piece-of-work: Safari's macOS-side steps (convert, sign, smoke test — see `packages/extension-safari/README.md`) are the last roadmap item. The plan-driven workflow (`docs/superpowers/plans/YYYY-MM-DD-<feature>.md`) is the expected approach for anything larger than ~3 commits.
 

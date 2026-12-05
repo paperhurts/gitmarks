@@ -76,6 +76,10 @@ version Chrome uses) need a manual check:
       prefix that the Chrome extension uses too. We may revisit this if
       cross-browser disambiguation matters; for now, all `added_from`
       values carry `chrome@` regardless of browser.)
+- [ ] **Popup tags:** tag box is focused on open; suggestions appear;
+      Enter commits a chip, Enter on empty saves; the GitHub entry carries the
+      tags. Reopening on the same page shows "Already saved" + **Update tags**
+      with the tags prefilled, and saving doesn't duplicate the entry.
 - [ ] **Save all tabs (issue #46):** open a few http(s) tabs plus an
       `about:` tab, click the toolbar icon → **Save all tabs**. Status shows
       `✓ saved N tabs` (http(s) only; `about:` and duplicate URLs skipped),
@@ -84,8 +88,10 @@ version Chrome uses) need a manual check:
       `tabs` permission on demand (needed to read every tab's URL/title); it is
       NOT requested at install time.
 - [ ] The popup footer shows **"Open web UI ↗"** on every state — clicking it
-      opens the companion web UI (https://paperhurts.github.io/gitmarks/) in a
-      new tab.
+      opens the web UI bundled in the add-on (`moz-extension://<uuid>/web/index.html`)
+      in a new tab. After setting up once in the add-on it lists your bookmarks
+      with no second setup and no **Sign out** button; before setup it shows
+      "gitmarks isn't set up yet" with **Open gitmarks settings**.
 
 **Native tree sync:**
 
