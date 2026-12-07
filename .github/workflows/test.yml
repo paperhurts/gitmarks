@@ -52,7 +52,11 @@ jobs:
   # unit tests + build only, so those merged. The live-GitHub round-trip
   # spec self-skips here (no e2e/.env.e2e in CI).
   e2e:
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: when ubuntu-latest moved to 26.04 the locked
+    # Playwright (1.60) refused to install Chromium there ("does not support
+    # chromium on ubuntu26.04-x64"). Unpin after upgrading @playwright/test
+    # to a release that supports the newer image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
