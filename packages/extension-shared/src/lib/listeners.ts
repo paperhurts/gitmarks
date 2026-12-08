@@ -214,15 +214,23 @@ export async function flushPending(): Promise<void> {
   // Track which mappings need updating after a successful write.
   const toAdd: Array<{ ulid: string; nodeId: string }> = [];
   const toRemove: string[] = [];  // plain string nodeIds; branded inside loop
+  // ULIDs of the entries the latest mutator run actually added, edited or
+  // deleted. Events can turn out to be no-ops against the remote file (a
+  // rename to the title it already has, an edit to an entry that is gone), so
+  // this — not the number of events — is what the commit message reports.
+  const changed = new Set<string>();
 
   await updateBookmarksOrBootstrap(
     client,
     (current) => {
       toAdd.length = 0;
       toRemove.length = 0;
-      return applyBatch(current, surviving, idMap, createUlids, source, nowIso, stripTrackingParams, toAdd, toRemove);
+      changed.clear();
+      // When no event changes anything, applyBatch returns `current` itself
+      // and nothing is written.
+      return applyBatch(current, surviving, idMap, createUlids, source, nowIso, stripTrackingParams, toAdd, toRemove, changed);
     },
-    `sync ${surviving.length} change(s) from ${source}`,
+    () => `sync ${changed.size} change(s) from ${source}`,
     source,
     nowIso,
   );
@@ -250,6 +258,7 @@ function applyBatch(
   stripTrackingParams: boolean,
   toAdd: Array<{ ulid: string; nodeId: string }>,
   toRemove: string[],
+  changed: Set<string>,
 ): BookmarksFile {
   let file = initial;
   for (const event of batch) {
@@ -276,6 +285,7 @@ function applyBatch(
       };
       file = addBookmark(file, bm, nowIso);
       toAdd.push({ ulid: id, nodeId: event.nodeId });
+      changed.add(id);
     } else if (event.kind === "update") {
       // Consult createUlids for nodes being created in this same batch (the
       // id-map mutation is deferred until after a successful write, so it's
@@ -299,12 +309,14 @@ function applyBatch(
       }
       if (Object.keys(patch).length === 0) continue;
       file = updateBookmark(file, ulid, patch, nowIso);
+      changed.add(ulid);
     } else if (event.kind === "remove") {
       const ulid =
         idMap.ulidForNode(asNodeId(event.nodeId)) ?? createUlids.get(event.nodeId);
       if (ulid == null) continue;
       file = softDeleteBookmark(file, ulid, nowIso);
       toRemove.push(event.nodeId);
+      changed.add(ulid);
     }
   }
   return file;

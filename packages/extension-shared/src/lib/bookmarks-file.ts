@@ -24,6 +24,10 @@ export function emptyBookmarksFile(nowIso: string): BookmarksFile {
 // tombstones past TOMBSTONE_TTL_DAYS, so GC rides along with normal writes
 // instead of needing its own commits. `message` may be a function of the
 // file about to be written — see GitHubClient.update.
+//
+// A `mutate` that returns its input unchanged (the same object) means there
+// is nothing to do: no write happens, and no GC either, so a no-op never
+// leaves an empty or GC-only commit under the caller's message.
 export async function updateBookmarksOrBootstrap(
   client: GitHubClient,
   mutateOnly: (current: BookmarksFile) => BookmarksFile,
@@ -31,8 +35,11 @@ export async function updateBookmarksOrBootstrap(
   source: WriteSource,
   nowIso: string,
 ): Promise<void> {
-  const mutate = (current: BookmarksFile): BookmarksFile =>
-    gcTombstones(mutateOnly(current), TOMBSTONE_TTL_DAYS, nowIso);
+  const mutate = (current: BookmarksFile): BookmarksFile => {
+    const next = mutateOnly(current);
+    if (next === current) return current;
+    return gcTombstones(next, TOMBSTONE_TTL_DAYS, nowIso);
+  };
   try {
     await client.update<BookmarksFile>(BOOKMARKS_PATH, mutate, message);
     return;

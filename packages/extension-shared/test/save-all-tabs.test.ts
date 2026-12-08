@@ -211,3 +211,50 @@ describe("saveAllTabs — commit message", () => {
     },
   );
 });
+
+describe("saveAllTabs — nothing new to save", () => {
+  it("hands the file back untouched when every tab is already bookmarked", async () => {
+    const before = fileWith([mkExisting("https://a.com/"), mkExisting("https://b.com/")]);
+    let after: BookmarksFile | null = null;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const update = vi.fn(async (_path: any, mutate: (f: BookmarksFile) => BookmarksFile) => {
+      after = mutate(before);
+      return { data: after, sha: "s", etag: "" };
+    }) as any;
+
+    const result = await saveAllTabs(
+      fakeClient({ update }),
+      pages("https://a.com/", "https://b.com/"),
+      source,
+      nowIso,
+    );
+
+    // The very same object: GitHubClient.update() skips the write for that.
+    expect(after).toBe(before);
+    expect(result).toEqual({ ok: true, saved: 0, skippedUnsafe: 0, skippedDuplicate: 2, total: 2 });
+  });
+
+  it("makes no commit on GitHub", async () => {
+    const before = fileWith([{
+      ...mkExisting("https://a.com/"),
+      id: "01J0000000000000000000000A",
+    }]);
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ content: btoa(JSON.stringify(before)), sha: "sha1", encoding: "base64" }),
+        { status: 200, headers: { "content-type": "application/json", etag: '"sha1"' } },
+      ),
+    );
+    const client = new GitHubClient({
+      owner: "alice", repo: "marks", token: "t",
+      fetch: fetchMock as unknown as typeof fetch,
+    });
+
+    const result = await saveAllTabs(client, pages("https://a.com/"), source, nowIso);
+
+    // One request: the read. No PUT follows it.
+    expect(fetchMock.mock.calls.map((call) => (call as unknown as [string, RequestInit])[1].method))
+      .toEqual(["GET"]);
+    expect(result).toMatchObject({ ok: true, saved: 0, skippedDuplicate: 1 });
+  });
+});

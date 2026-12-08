@@ -74,8 +74,11 @@ describe("listeners", () => {
 
   it("attributes synced creates and the commit to the browser the listener runs in", async () => {
     let written: BookmarksFile | null = null;
-    const update = vi.fn(async (_p: string, mutate: any, _message: string) => {
+    let message: string | null = null;
+    const update = vi.fn(async (_p: string, mutate: any, msg: (next: BookmarksFile) => string) => {
       written = mutate({ version: 1, updated_at: "x", bookmarks: [] });
+      // Resolved the way GitHubClient.update does: after the mutator ran.
+      message = msg(written!);
       return { data: written, sha: "s", etag: "" };
     });
     const idMap = await IdMap.load();
@@ -98,7 +101,93 @@ describe("listeners", () => {
     await flushPending();
 
     expect(written!.bookmarks[0]!.added_from).toBe("firefox@ABCDE12F");
-    expect(update.mock.calls[0]![2]).toBe("sync 1 change(s) from firefox@ABCDE12F");
+    expect(message).toBe("sync 1 change(s) from firefox@ABCDE12F");
+  });
+
+  describe("commit message and no-op batches", () => {
+    type CommitMessage = string | ((next: BookmarksFile) => string);
+
+    const remote: BookmarksFile = {
+      version: 1,
+      updated_at: "x",
+      bookmarks: [{
+        id: "existing-ulid",
+        url: "https://example.com/",
+        title: "Same title",
+        folder: "",
+        tags: [],
+        added_at: "2026-05-01T00:00:00Z",
+        updated_at: "2026-05-01T00:00:00Z",
+        added_from: "chrome@other",
+        deleted_at: null,
+        notes: null,
+      }],
+    };
+
+    /** Register listeners over `remote`, with node-existing already mapped. */
+    async function setup() {
+      const seen: { next?: BookmarksFile; message?: string } = {};
+      const update = vi.fn(
+        async (_p: string, mutate: (f: BookmarksFile) => BookmarksFile, message: CommitMessage) => {
+          seen.next = mutate(remote);
+          // Resolved the way GitHubClient.update does: after the mutator ran.
+          seen.message = typeof message === "function" ? message(seen.next) : message;
+          return { data: seen.next, sha: "s", etag: "" };
+        },
+      );
+      const idMap = await IdMap.load();
+      idMap.set(asUlid("existing-ulid"), asNodeId("node-existing"));
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => idMap,
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      const mocks = browser.bookmarks as any;
+      return {
+        seen,
+        created: mocks.onCreated.addListener.mock.calls[0]![0],
+        changed: mocks.onChanged.addListener.mock.calls[0]![0],
+      };
+    }
+
+    it("counts the entries that changed, not the events received", async () => {
+      const { seen, created, changed } = await setup();
+
+      // Three events, but the rename is to the title the entry already has.
+      changed("node-existing", { title: "Same title" });
+      created("node-new", { id: "node-new", parentId: BAR, title: "New", url: "https://new.example/" });
+      changed("node-new", { title: "New, renamed" });
+
+      await flushPending();
+
+      // One entry was added (and renamed in the same batch); nothing else moved.
+      expect(seen.message).toBe("sync 1 change(s) from chrome@ABCDE12F");
+      expect(seen.next!.bookmarks.map((b) => b.title)).toEqual(["Same title", "New, renamed"]);
+    });
+
+    it("counts an edit and an add as two changes", async () => {
+      const { seen, created, changed } = await setup();
+
+      changed("node-existing", { title: "Different title" });
+      created("node-new", { id: "node-new", parentId: BAR, title: "New", url: "https://new.example/" });
+
+      await flushPending();
+
+      expect(seen.message).toBe("sync 2 change(s) from chrome@ABCDE12F");
+    });
+
+    it("hands the file back untouched when no event changes anything", async () => {
+      const { seen, changed } = await setup();
+
+      changed("node-existing", { title: "Same title" });
+      changed("node-existing", { url: "https://example.com/" });
+
+      await flushPending();
+
+      // The very same object: GitHubClient.update() skips the write for that.
+      expect(seen.next).toBe(remote);
+    });
   });
 
   it("flush skips events for suppressed URLs", async () => {

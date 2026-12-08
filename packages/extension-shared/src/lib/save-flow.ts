@@ -177,7 +177,9 @@ export async function saveAllTabs(
       (current) => {
         const next = addBookmarks(current, candidates, nowIso);
         saved = next.bookmarks.length - current.bookmarks.length;
-        return next;
+        // Every tab was already bookmarked: hand the file back untouched so
+        // nothing is written, rather than committing "add 0 bookmark(s)".
+        return saved === 0 ? current : next;
       },
       commitMsg,
       source,
