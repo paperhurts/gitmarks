@@ -7,10 +7,11 @@ import {
 } from "../src/lib/listeners.js";
 import { IdMap, asUlid, asNodeId } from "../src/lib/id-mapping.js";
 import { suppress } from "../src/lib/suppression.js";
+import { writeSource } from "../src/lib/write-source.js";
 
 const BAR = "bar-id";
 const OTHER = "other-id";
-const machineId = "ABCDE12F";
+const source = writeSource("chrome", "ABCDE12F");
 
 function fakeClient(over: any): GitHubClient {
   return over as GitHubClient;
@@ -30,7 +31,7 @@ describe("listeners", () => {
       getClient: async () => fakeClient({}),
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
     expect(browser.bookmarks.onCreated.addListener).toHaveBeenCalledTimes(1);
     expect(browser.bookmarks.onChanged.addListener).toHaveBeenCalledTimes(1);
@@ -50,7 +51,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -71,6 +72,256 @@ describe("listeners", () => {
     expect(result.bookmarks[0]!.url).toBe("https://new.example/");
   });
 
+  it("attributes synced creates and the commit to the browser the listener runs in", async () => {
+    let written: BookmarksFile | null = null;
+    let message: string | null = null;
+    const update = vi.fn(async (_p: string, mutate: any, msg: (next: BookmarksFile) => string) => {
+      written = mutate({ version: 1, updated_at: "x", bookmarks: [] });
+      // Resolved the way GitHubClient.update does: after the mutator ran.
+      message = msg(written!);
+      return { data: written, sha: "s", etag: "" };
+    });
+    const idMap = await IdMap.load();
+
+    registerListeners({
+      getClient: async () => fakeClient({ update }),
+      getIdMap: async () => idMap,
+      getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+      getSource: async () => writeSource("firefox", "ABCDE12F"),
+    });
+
+    const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
+    createListener("node-new", {
+      id: "node-new",
+      parentId: BAR,
+      title: "New",
+      url: "https://new.example/",
+    });
+
+    await flushPending();
+
+    expect(written!.bookmarks[0]!.added_from).toBe("firefox@ABCDE12F");
+    expect(message).toBe("sync 1 change(s) from firefox@ABCDE12F");
+  });
+
+  describe("commit message and no-op batches", () => {
+    type CommitMessage = string | ((next: BookmarksFile) => string);
+
+    const remote: BookmarksFile = {
+      version: 1,
+      updated_at: "x",
+      bookmarks: [{
+        id: "existing-ulid",
+        url: "https://example.com/",
+        title: "Same title",
+        folder: "",
+        tags: [],
+        added_at: "2026-05-01T00:00:00Z",
+        updated_at: "2026-05-01T00:00:00Z",
+        added_from: "chrome@other",
+        deleted_at: null,
+        notes: null,
+      }],
+    };
+
+    /** Register listeners over `remote`, with node-existing already mapped. */
+    async function setup() {
+      const seen: { next?: BookmarksFile; message?: string } = {};
+      const update = vi.fn(
+        async (_p: string, mutate: (f: BookmarksFile) => BookmarksFile, message: CommitMessage) => {
+          seen.next = mutate(remote);
+          // Resolved the way GitHubClient.update does: after the mutator ran.
+          seen.message = typeof message === "function" ? message(seen.next) : message;
+          return { data: seen.next, sha: "s", etag: "" };
+        },
+      );
+      const idMap = await IdMap.load();
+      idMap.set(asUlid("existing-ulid"), asNodeId("node-existing"));
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => idMap,
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      const mocks = browser.bookmarks as any;
+      return {
+        seen,
+        created: mocks.onCreated.addListener.mock.calls[0]![0],
+        changed: mocks.onChanged.addListener.mock.calls[0]![0],
+      };
+    }
+
+    it("counts the entries that changed, not the events received", async () => {
+      const { seen, created, changed } = await setup();
+
+      // Three events, but the rename is to the title the entry already has.
+      changed("node-existing", { title: "Same title" });
+      created("node-new", { id: "node-new", parentId: BAR, title: "New", url: "https://new.example/" });
+      changed("node-new", { title: "New, renamed" });
+
+      await flushPending();
+
+      // One entry was added (and renamed in the same batch); nothing else moved.
+      expect(seen.message).toBe("sync 1 change(s) from chrome@ABCDE12F");
+      expect(seen.next!.bookmarks.map((b) => b.title)).toEqual(["Same title", "New, renamed"]);
+    });
+
+    it("counts an edit and an add as two changes", async () => {
+      const { seen, created, changed } = await setup();
+
+      changed("node-existing", { title: "Different title" });
+      created("node-new", { id: "node-new", parentId: BAR, title: "New", url: "https://new.example/" });
+
+      await flushPending();
+
+      expect(seen.message).toBe("sync 2 change(s) from chrome@ABCDE12F");
+    });
+
+    it("hands the file back untouched when no event changes anything", async () => {
+      const { seen, changed } = await setup();
+
+      changed("node-existing", { title: "Same title" });
+      changed("node-existing", { url: "https://example.com/" });
+
+      await flushPending();
+
+      // The very same object: GitHubClient.update() skips the write for that.
+      expect(seen.next).toBe(remote);
+    });
+  });
+
+  describe("a native bookmark for a page that is already saved", () => {
+    const saved = (over: Partial<BookmarksFile["bookmarks"][number]> = {}) => ({
+      id: "saved-ulid",
+      url: "https://example.com/article",
+      title: "Saved from the popup",
+      folder: "",
+      tags: ["dev"],
+      added_at: "2026-05-01T00:00:00Z",
+      updated_at: "2026-05-01T00:00:00Z",
+      added_from: "firefox@other",
+      deleted_at: null,
+      notes: null,
+      ...over,
+    });
+
+    async function setup(bookmarks: BookmarksFile["bookmarks"], mapped: Array<[ulid: string, nodeId: string]> = []) {
+      const remote: BookmarksFile = { version: 1, updated_at: "x", bookmarks };
+      const seen: { next?: BookmarksFile; message?: string } = {};
+      const update = vi.fn(
+        async (_p: string, mutate: (f: BookmarksFile) => BookmarksFile, message: (next: BookmarksFile, current: BookmarksFile) => string) => {
+          seen.next = mutate(remote);
+          seen.message = message(seen.next, remote);
+          return { data: seen.next, sha: "s", etag: "" };
+        },
+      );
+      const idMap = await IdMap.load();
+      for (const [ulid, nodeId] of mapped) idMap.set(asUlid(ulid), asNodeId(nodeId));
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => idMap,
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      const mocks = browser.bookmarks as any;
+      const fireCreated = mocks.onCreated.addListener.mock.calls[0]![0];
+      return {
+        remote,
+        seen,
+        idMap,
+        created: (nodeId: string, url: string, title = "Native") =>
+          fireCreated(nodeId, { id: nodeId, parentId: BAR, title, url }),
+        changed: mocks.onChanged.addListener.mock.calls[0]![0],
+      };
+    }
+
+    it("adopts the existing entry instead of adding a second one for the URL", async () => {
+      // Saved from the popup; the poll hasn't mirrored it into the tree yet.
+      const { remote, seen, idMap, created } = await setup([saved()]);
+
+      // Same page, as the browser spells it (trailing slash, fragment).
+      created("node-native", "https://example.com/article/#top");
+      await flushPending();
+
+      expect(seen.next).toBe(remote); // nothing to write
+      expect(idMap.ulidForNode(asNodeId("node-native"))).toBe("saved-ulid");
+    });
+
+    it("sends later edits in the same batch to the adopted entry", async () => {
+      const { seen, created, changed } = await setup([saved()]);
+
+      created("node-native", "https://example.com/article");
+      changed("node-native", { title: "Renamed natively" });
+      await flushPending();
+
+      expect(seen.next!.bookmarks).toHaveLength(1);
+      expect(seen.next!.bookmarks[0]).toMatchObject({ id: "saved-ulid", title: "Renamed natively", tags: ["dev"] });
+      expect(seen.message).toBe("sync 1 change(s) from chrome@ABCDE12F");
+    });
+
+    it("does not take over an entry that already belongs to another local bookmark", async () => {
+      const { remote, seen, idMap, created } = await setup([saved()], [["saved-ulid", "node-first"]]);
+
+      created("node-second", "https://example.com/article");
+      await flushPending();
+
+      expect(seen.next).toBe(remote);
+      expect(idMap.ulidForNode(asNodeId("node-first"))).toBe("saved-ulid");
+      expect(idMap.ulidForNode(asNodeId("node-second"))).toBeUndefined();
+    });
+
+    it("uploads one entry when the same new page is bookmarked twice in one batch", async () => {
+      const { seen, idMap, created } = await setup([]);
+
+      created("node-1", "https://new.example/");
+      created("node-2", "https://new.example/");
+      await flushPending();
+
+      expect(seen.next!.bookmarks.map((b) => b.url)).toEqual(["https://new.example/"]);
+      expect(idMap.ulidForNode(asNodeId("node-1"))).toBe(seen.next!.bookmarks[0]!.id);
+      expect(idMap.ulidForNode(asNodeId("node-2"))).toBeUndefined();
+    });
+
+    it("adds a new entry when the only match is in the trash", async () => {
+      // Deleted just now: an old tombstone would be dropped by the 30-day GC
+      // that rides along with the write, and hide what this checks.
+      const { seen, idMap, created } = await setup([saved({ deleted_at: new Date().toISOString() })]);
+
+      created("node-native", "https://example.com/article");
+      await flushPending();
+
+      expect(seen.next!.bookmarks).toHaveLength(2);
+      const added = seen.next!.bookmarks[1]!;
+      expect(added).toMatchObject({ url: "https://example.com/article", deleted_at: null });
+      expect(idMap.ulidForNode(asNodeId("node-native"))).toBe(added.id);
+    });
+
+    it("makes the same choice when a 409 replay is what finds the saved entry", async () => {
+      const first: BookmarksFile = { version: 1, updated_at: "x", bookmarks: [] };
+      const second: BookmarksFile = { version: 1, updated_at: "x", bookmarks: [saved()] };
+      let final: BookmarksFile | null = null;
+      const update = vi.fn(async (_p: string, mutate: (f: BookmarksFile) => BookmarksFile) => {
+        mutate(first);          // attempt 1: adds, then loses the race
+        final = mutate(second); // attempt 2: the page has been saved meanwhile
+        return { data: final, sha: "s", etag: "" };
+      });
+      const idMap = await IdMap.load();
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => idMap,
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      const fireCreated = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
+      fireCreated("node-native", { id: "node-native", parentId: BAR, title: "Native", url: "https://example.com/article" });
+
+      await flushPending();
+
+      expect(final).toBe(second);
+      expect(idMap.ulidForNode(asNodeId("node-native"))).toBe("saved-ulid");
+    });
+  });
+
   it("flush skips events for suppressed URLs", async () => {
     const update = vi.fn(async (_p: string, mutate: any) => ({ data: mutate({ version: 1, updated_at: "x", bookmarks: [] }), sha: "s", etag: "" }));
     const client = fakeClient({ update });
@@ -80,7 +331,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     suppress("https://suppressed.example/");
@@ -98,6 +349,43 @@ describe("listeners", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it("keeps an event that arrives while a fully suppressed batch is being flushed", async () => {
+    let written: BookmarksFile | null = null;
+    const update = vi.fn(async (_p: string, mutate: any) => {
+      written = mutate({ version: 1, updated_at: "x", bookmarks: [] });
+      return { data: written, sha: "s", etag: "" };
+    });
+    const idMap = await IdMap.load();
+    // Runs once, in the middle of the first flush (while it awaits its deps).
+    let duringFlush: (() => void) | null = null;
+
+    registerListeners({
+      getClient: async () => fakeClient({ update }),
+      getIdMap: async () => {
+        duringFlush?.();
+        duringFlush = null;
+        return idMap;
+      },
+      getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+      getSource: async () => source,
+    });
+    const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
+
+    // The echo of a remote change we just applied: suppressed.
+    suppress("https://echo.example/");
+    createListener("node-echo", { id: "node-echo", parentId: BAR, title: "Echo", url: "https://echo.example/" });
+    // The user bookmarks a page while that batch is being flushed.
+    duringFlush = () =>
+      createListener("node-user", { id: "node-user", parentId: BAR, title: "Mine", url: "https://user.example/" });
+
+    await flushPending();
+    expect(update).not.toHaveBeenCalled(); // the snapshot held only the echo
+
+    await flushPending();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(written!.bookmarks.map((b) => b.url)).toEqual(["https://user.example/"]);
+  });
+
   it("debounces: multiple rapid events → single flush", async () => {
     const update = vi.fn(async (_p: string, mutate: any) => ({ data: mutate({ version: 1, updated_at: "x", bookmarks: [] }), sha: "s", etag: "" }));
     const client = fakeClient({ update });
@@ -106,7 +394,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -147,7 +435,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -202,7 +490,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const changeListener = (browser.bookmarks.onChanged.addListener as any).mock.calls[0]![0];
@@ -247,7 +535,7 @@ describe("listeners", () => {
       getClient: async () => fakeClient({ update }),
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const changeListener = (browser.bookmarks.onChanged.addListener as any).mock.calls[0]![0];
@@ -283,7 +571,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -317,7 +605,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const { suppressNode } = await import("../src/lib/suppression.js");
@@ -339,7 +627,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const removeListener = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
@@ -371,7 +659,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const changeListener = (browser.bookmarks.onChanged.addListener as any).mock.calls[0]![0];
@@ -415,7 +703,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const removeListener = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
@@ -436,6 +724,134 @@ describe("listeners", () => {
     expect(captured!.bookmarks[0]!.deleted_at).not.toBeNull();
   });
 
+  describe("deleting a bookmark that has no remote entry", () => {
+    const emptyRemote: BookmarksFile = { version: 1, updated_at: "x", bookmarks: [] };
+
+    /** Register listeners over an empty bookmarks.json; node-gone is mapped to an entry that isn't in it. */
+    async function setup() {
+      const seen: { next?: BookmarksFile; message?: string } = {};
+      const update = vi.fn(
+        async (_p: string, mutate: (f: BookmarksFile) => BookmarksFile, message: (next: BookmarksFile) => string) => {
+          seen.next = mutate(emptyRemote);
+          seen.message = message(seen.next);
+          return { data: seen.next, sha: "s", etag: "" };
+        },
+      );
+      const idMap = await IdMap.load();
+      idMap.set(asUlid("gone-ulid"), asNodeId("node-gone"));
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => idMap,
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      const mocks = browser.bookmarks as any;
+      const fireRemoved = mocks.onRemoved.addListener.mock.calls[0]![0];
+      return {
+        seen,
+        idMap,
+        created: mocks.onCreated.addListener.mock.calls[0]![0],
+        removed: (nodeId: string, url: string) =>
+          fireRemoved(nodeId, { parentId: BAR, index: 0, node: { id: nodeId, parentId: BAR, title: "t", url } }),
+      };
+    }
+
+    it("doesn't fail the flush, changes nothing remotely, and drops the stale mapping", async () => {
+      // e.g. the trash was emptied in the web UI before this device polled,
+      // or bookmarks.json was edited by hand.
+      const { seen, idMap, removed } = await setup();
+
+      removed("node-gone", "https://gone.example/");
+
+      await expect(flushPending()).resolves.toBeUndefined();
+      expect(seen.next).toBe(emptyRemote); // untouched, so nothing is written
+      expect(idMap.ulidForNode(asNodeId("node-gone"))).toBeUndefined();
+    });
+
+    it("doesn't hold up the other changes in the batch", async () => {
+      const { seen, created, removed } = await setup();
+
+      removed("node-gone", "https://gone.example/");
+      created("node-new", { id: "node-new", parentId: BAR, title: "New", url: "https://new.example/" });
+
+      await flushPending();
+
+      expect(seen.next!.bookmarks.map((b) => b.url)).toEqual(["https://new.example/"]);
+      expect(seen.message).toBe("sync 1 change(s) from chrome@ABCDE12F");
+    });
+
+    it("leaves the queue empty, so the next flush isn't a retry of the same batch", async () => {
+      const { removed } = await setup();
+      removed("node-gone", "https://gone.example/");
+      await flushPending();
+
+      const update = vi.fn();
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => IdMap.load(),
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      await flushPending();
+
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("leaves an entry another device already deleted exactly as it is", async () => {
+      const tombstoned: BookmarksFile = {
+        version: 1,
+        updated_at: "x",
+        bookmarks: [{
+          id: "gone-ulid",
+          url: "https://gone.example/",
+          title: "Gone",
+          folder: "",
+          tags: [],
+          added_at: "2026-05-01T00:00:00Z",
+          updated_at: "2026-05-02T00:00:00Z",
+          added_from: "firefox@other",
+          deleted_at: "2026-05-02T00:00:00Z",
+          notes: null,
+        }],
+      };
+      let next: BookmarksFile | null = null;
+      const update = vi.fn(async (_p: string, mutate: any) => {
+        next = mutate(tombstoned);
+        return { data: next, sha: "s", etag: "" };
+      });
+      const idMap = await IdMap.load();
+      idMap.set(asUlid("gone-ulid"), asNodeId("node-gone"));
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => idMap,
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      const fireRemoved = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
+      fireRemoved("node-gone", {
+        parentId: BAR, index: 0,
+        node: { id: "node-gone", parentId: BAR, title: "Gone", url: "https://gone.example/" },
+      });
+
+      await flushPending();
+
+      // Untouched: deleted_at keeps the first device's timestamp and nothing is written.
+      expect(next).toBe(tombstoned);
+      expect(idMap.ulidForNode(asNodeId("node-gone"))).toBeUndefined();
+    });
+
+    it("handles a bookmarklet created and deleted before it could sync", async () => {
+      // The create is skipped (unsafe scheme), so the delete has nothing to tombstone.
+      const { seen, created, removed } = await setup();
+
+      created("node-js", { id: "node-js", parentId: BAR, title: "Bookmarklet", url: "javascript:void(0)" });
+      removed("node-js", "javascript:void(0)");
+
+      await expect(flushPending()).resolves.toBeUndefined();
+      expect(seen.next).toBe(emptyRemote);
+    });
+  });
+
   it("onRemoved for a suppressed URL is filtered out (no update)", async () => {
     const update = vi.fn();
     const client = fakeClient({ update });
@@ -448,7 +864,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const removeListener = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
@@ -476,7 +892,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const removeListener = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
@@ -503,7 +919,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -558,7 +974,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const changeListener = (browser.bookmarks.onChanged.addListener as any).mock.calls[0]![0];
@@ -592,7 +1008,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -633,7 +1049,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];

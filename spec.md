@@ -78,8 +78,8 @@ A serverless cross-browser bookmark sync system. Two clients — a browser exten
 - `id` — ULID. Generated client-side. Sortable by creation time.
 - `url` — normalized: trailing slashes stripped, fragments dropped unless `#!` (hashbang routes).
 - `folder` — string path with `/` separator. `""` means root. Folder structure is derived, not stored separately.
-- `tags` — lowercase strings. Web UI only; not reflected in native browser tree.
-- `added_from` — `<browser>@<machine>` for debugging.
+- `tags` — strings, case preserved. Names are case-sensitive keys in `tags.json`, but a tag typed in the popup is matched case-insensitively to an existing spelling, so `rust` reuses `Rust` instead of creating a near-duplicate. Set from the popup when saving or in the web UI; not reflected in the native browser tree. (Amended 2026-12: this rule originally read "lowercase strings. Web UI only". The implementation keeps case, and the popup can set tags too.)
+- `added_from` — `<browser>@<machine>` for debugging. `<browser>` is `chrome`, `firefox`, `safari`, `brave` or `edge` (other Chromium derivatives report `chrome`; the `edge` label follows Microsoft's documented brand name and has not been confirmed in a real Edge); `<machine>` is a random per-install id. Set once when the entry is created, never rewritten. The same string appears in every extension commit message. (Builds before December 2026 wrote `chrome` from every browser, so older Firefox entries say `chrome@…`.)
 - `updated_at` — set on every PATCH. Used for last-write-wins conflict resolution.
 - `deleted_at` — soft delete tombstone. GC'd from the JSON after 30 days. Git history retains everything forever.
 

@@ -32,6 +32,8 @@ const chromeStub = {
     },
   },
   runtime: {
+    // Chrome-style by default; tests for other browsers override per call.
+    getURL: vi.fn((path: string) => `chrome-extension://gitmarks-test-id/${path}`),
     openOptionsPage: vi.fn(),
     sendMessage: vi.fn(),
     onMessage: { addListener: vi.fn() },

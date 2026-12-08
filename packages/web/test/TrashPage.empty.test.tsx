@@ -15,17 +15,26 @@ const tagsFile: TagsFile = { version: 1, tags: {} };
 function setup(bookmarks: Bookmark[]) {
   const file: BookmarksFile = { version: 1, updated_at: T, bookmarks };
   let written: BookmarksFile | null = null;
+  let message: string | null = null;
   const client = {
     read: vi.fn().mockImplementation(async (path: string) =>
       path === "bookmarks.json" ? { data: file, sha: "b", etag: '"b"' } : { data: tagsFile, sha: "t", etag: '"t"' }),
     readIfChanged: vi.fn().mockResolvedValue(null),
-    update: vi.fn().mockImplementation(async (_p: string, mutate: (f: BookmarksFile) => BookmarksFile) => {
-      written = mutate(file);
-      return { data: written, sha: "b2", etag: '"b2"' };
-    }),
+    update: vi.fn().mockImplementation(
+      async (
+        _p: string,
+        mutate: (f: BookmarksFile) => BookmarksFile,
+        msg: string | ((next: BookmarksFile, current: BookmarksFile) => string),
+      ) => {
+        written = mutate(file);
+        // Resolved the way GitHubClient.update does: after the mutator ran.
+        message = typeof msg === "function" ? msg(written, file) : msg;
+        return { data: written, sha: "b2", etag: '"b2"' };
+      },
+    ),
   } as unknown as GitHubClient;
   render(<MemoryRouter><TrashPage client={client} /></MemoryRouter>);
-  return { client, written: () => written };
+  return { client, written: () => written, message: () => message };
 }
 
 const LIVE = "01HXYZ8K7M9P3RQ2V5W6Z8B0E1";
@@ -35,12 +44,13 @@ const GONE2 = "01HXYZ8K7M9P3RQ2V5W6Z8B0E3";
 describe("TrashPage empty trash", () => {
   it("confirms, then permanently removes all trashed entries in one write", async () => {
     const user = userEvent.setup();
-    const { client, written } = setup([bm(LIVE, null), bm(GONE1, T), bm(GONE2, new Date().toISOString())]);
+    const { client, written, message } = setup([bm(LIVE, null), bm(GONE1, T), bm(GONE2, new Date().toISOString())]);
     await user.click(await screen.findByRole("button", { name: /empty trash \(2\)/i }));
     expect(client.update).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: /remove permanently/i }));
     await waitFor(() => expect(client.update).toHaveBeenCalledTimes(1));
     expect(written()!.bookmarks.map((b) => b.id)).toEqual([LIVE]);
+    expect(message()).toBe("empty trash (2 entries)");
     await waitFor(() => expect(screen.queryByTestId("empty-trash")).not.toBeInTheDocument());
   });
 

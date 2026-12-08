@@ -4,7 +4,7 @@ import type { GitHubClient } from "@gitmarks/core";
 import { Layout, type LayoutStatus } from "../components/Layout.js";
 import { TrashList } from "../components/TrashList.js";
 import { useGitmarksData } from "../hooks/useGitmarksData.js";
-import { bulkRestore, emptyTrash } from "../lib/bulk-mutations.js";
+import { bulkRestore, emptyTrash, emptyTrashMessage } from "../lib/bulk-mutations.js";
 import { toNetscapeHtml } from "../lib/netscape-export.js";
 import { downloadString } from "../lib/download.js";
 import { clearSettings, isExtensionPage } from "../lib/settings.js";
@@ -70,7 +70,7 @@ export function TrashPage({ client }: Props) {
     setWriteError(null);
     setWriting(true);
     try {
-      await writeBookmarks(emptyTrash(new Date().toISOString()), `empty trash (${trashed} entries)`);
+      await writeBookmarks(emptyTrash(new Date().toISOString()), emptyTrashMessage);
     } catch (err) {
       setWriteError(err instanceof Error ? err.message : String(err));
     } finally {

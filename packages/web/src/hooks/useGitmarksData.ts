@@ -15,16 +15,53 @@ interface Loaded<T> {
   sha: string;
 }
 
+interface Schema<T> {
+  safeParse(
+    data: unknown,
+  ): { success: true; data: T } | { success: false; error: { issues: Array<{ message: string }> } };
+}
+
+/**
+ * Remote files are untrusted until they pass their schema: everything that
+ * comes back from GitHub (initial load, refresh, and the file a write was
+ * applied to) goes through here before it is rendered or built upon.
+ *
+ * Returns the parsed copy, which holds only the fields the schema knows. Use
+ * it for rendering; never write it back (see onValidated).
+ */
+function validated<T>(schema: Schema<T>, data: unknown, name: string): T {
+  const parsed = schema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error(
+      `${name} failed schema validation: ${parsed.error.issues[0]?.message ?? "unknown"}`,
+    );
+  }
+  return parsed.data;
+}
+
+/**
+ * Wrap a mutator so it only runs once the file it is given has passed its
+ * schema: a malformed remote file fails the write instead of being rewritten.
+ *
+ * The mutator gets the ORIGINAL object, not the parsed copy. Parsing drops
+ * every field the schema doesn't know, and what the mutator returns is what
+ * gets written — so mutating the copy would silently erase, for all devices,
+ * any field a newer client or a hand edit had added. Validation here is a
+ * gate, not a filter. (It also leaves GitHubClient.update's "same object back
+ * means nothing to write" contract untouched.)
+ */
+function onValidated<T>(schema: Schema<T>, name: string, mutate: (f: T) => T): (current: T) => T {
+  return (current) => {
+    validated(schema, current, name);
+    return mutate(current);
+  };
+}
+
 async function readBookmarksOrEmpty(client: GitHubClient): Promise<Loaded<BookmarksFile>> {
   try {
     const result = await client.read<unknown>("bookmarks.json");
-    const parsed = bookmarksFileSchema.safeParse(result.data);
-    if (!parsed.success) {
-      throw new Error(
-        `bookmarks.json failed schema validation: ${parsed.error.issues[0]?.message ?? "unknown"}`,
-      );
-    }
-    return { data: parsed.data, etag: result.etag, sha: result.sha };
+    const data = validated(bookmarksFileSchema, result.data, "bookmarks.json");
+    return { data, etag: result.etag, sha: result.sha };
   } catch (err) {
     if (err instanceof GitHubNotFoundError) return { data: EMPTY_BOOKMARKS, etag: "", sha: "" };
     throw err;
@@ -34,18 +71,15 @@ async function readBookmarksOrEmpty(client: GitHubClient): Promise<Loaded<Bookma
 async function readTagsOrEmpty(client: GitHubClient): Promise<Loaded<TagsFile>> {
   try {
     const result = await client.read<unknown>("tags.json");
-    const parsed = tagsFileSchema.safeParse(result.data);
-    if (!parsed.success) {
-      throw new Error(
-        `tags.json failed schema validation: ${parsed.error.issues[0]?.message ?? "unknown"}`,
-      );
-    }
-    return { data: parsed.data, etag: result.etag, sha: result.sha };
+    const data = validated(tagsFileSchema, result.data, "tags.json");
+    return { data, etag: result.etag, sha: result.sha };
   } catch (err) {
     if (err instanceof GitHubNotFoundError) return { data: EMPTY_TAGS, etag: "", sha: "" };
     throw err;
   }
 }
+
+type WriteMessage<T> = string | ((next: T, current: T) => string);
 
 export interface UseGitmarksData {
   bookmarksFile: BookmarksFile | null;
@@ -53,13 +87,18 @@ export interface UseGitmarksData {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
+  /**
+   * `message` may be a function: GitHubClient.update calls it after `mutate`,
+   * with the file being written and the one it replaces, so a commit message
+   * can report what the write actually did.
+   */
   writeBookmarks: (
     mutate: (f: BookmarksFile) => BookmarksFile,
-    message: string,
+    message: WriteMessage<BookmarksFile>,
   ) => Promise<void>;
   writeTags: (
     mutate: (f: TagsFile) => TagsFile,
-    message: string,
+    message: WriteMessage<TagsFile>,
   ) => Promise<void>;
 }
 
@@ -103,9 +142,17 @@ export function useGitmarksData(client: GitHubClient): UseGitmarksData {
           ? client.readIfChanged<TagsFile>("tags.json", tags.etag)
           : client.read<TagsFile>("tags.json").catch(() => null),
       ]);
+      const nextBookmarks =
+        b != null
+          ? { data: validated(bookmarksFileSchema, b.data, "bookmarks.json"), etag: b.etag, sha: b.sha }
+          : null;
+      const nextTags =
+        t != null
+          ? { data: validated(tagsFileSchema, t.data, "tags.json"), etag: t.etag, sha: t.sha }
+          : null;
       if (!mounted.current) return;
-      if (b != null) setBookmarks({ data: b.data, etag: b.etag, sha: b.sha });
-      if (t != null) setTags({ data: t.data, etag: t.etag, sha: t.sha });
+      if (nextBookmarks != null) setBookmarks(nextBookmarks);
+      if (nextTags != null) setTags(nextTags);
     } catch (err) {
       if (!mounted.current) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -113,19 +160,36 @@ export function useGitmarksData(client: GitHubClient): UseGitmarksData {
   }, [bookmarks, tags, client, loadInitial]);
 
   const writeBookmarks = useCallback(
-    async (mutate: (f: BookmarksFile) => BookmarksFile, message: string) => {
-      const result = await client.update<BookmarksFile>("bookmarks.json", mutate, message);
+    async (mutate: (f: BookmarksFile) => BookmarksFile, message: WriteMessage<BookmarksFile>) => {
+      const result = await client.update<BookmarksFile>(
+        "bookmarks.json",
+        onValidated(bookmarksFileSchema, "bookmarks.json", mutate),
+        message,
+      );
+      const data = validated(bookmarksFileSchema, result.data, "bookmarks.json");
       if (!mounted.current) return;
-      setBookmarks({ data: result.data, etag: result.etag, sha: result.sha });
+      setBookmarks({ data, etag: result.etag, sha: result.sha });
     },
     [client],
   );
 
   const writeTags = useCallback(
-    async (mutate: (f: TagsFile) => TagsFile, message: string) => {
-      const result = await client.update<TagsFile>("tags.json", mutate, message);
+    async (mutate: (f: TagsFile) => TagsFile, message: WriteMessage<TagsFile>) => {
+      const apply = () =>
+        client.update<TagsFile>("tags.json", onValidated(tagsFileSchema, "tags.json", mutate), message);
+      let result: Awaited<ReturnType<typeof apply>>;
+      try {
+        result = await apply();
+      } catch (err) {
+        if (!(err instanceof GitHubNotFoundError)) throw err;
+        // The repo has no tags.json yet (the page was rendered from an empty
+        // in-memory one). Create it, then apply the change to it.
+        await client.write<TagsFile>("tags.json", EMPTY_TAGS, "web: initialize tags.json");
+        result = await apply();
+      }
+      const data = validated(tagsFileSchema, result.data, "tags.json");
       if (!mounted.current) return;
-      setTags({ data: result.data, etag: result.etag, sha: result.sha });
+      setTags({ data, etag: result.etag, sha: result.sha });
     },
     [client],
   );

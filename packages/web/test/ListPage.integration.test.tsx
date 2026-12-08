@@ -110,6 +110,9 @@ describe("ListPage integration", () => {
     await screen.findByText("Hacker News");
     await user.click(screen.getByLabelText(/select hacker news/i));
     await user.click(screen.getByRole("button", { name: /move to trash/i }));
-    expect(update).toHaveBeenCalledWith("bookmarks.json", expect.any(Function), expect.stringContaining("trash"));
+    expect(update).toHaveBeenCalledWith("bookmarks.json", expect.any(Function), expect.any(Function));
+    // The message is derived from the write: run both the way GitHubClient.update does.
+    const [, mutate, message] = update.mock.calls[0]!;
+    expect(message(mutate(bookmarksFile), bookmarksFile)).toBe("bulk: move 1 to trash");
   });
 });

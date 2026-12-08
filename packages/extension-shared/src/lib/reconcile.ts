@@ -15,6 +15,7 @@ import {
 import { applyRemoteChanges } from "./apply-remote.js";
 import { type IdMap, asUlid, asNodeId } from "./id-mapping.js";
 import { updateBookmarksOrBootstrap, BOOKMARKS_PATH } from "./bookmarks-file.js";
+import type { WriteSource } from "./write-source.js";
 
 interface LocalEntry {
   nodeId: string;
@@ -27,7 +28,7 @@ export async function reconcile(
   idMap: IdMap,
   bookmarksBarId: string,
   otherBookmarksId: string,
-  machineId: string,
+  source: WriteSource,
   nowIso: string,
   stripTrackingParams = false,
 ): Promise<void> {
@@ -97,40 +98,55 @@ export async function reconcile(
       tags: [],
       added_at: nowIso,
       updated_at: nowIso,
-      added_from: `chrome@${machineId}`,
+      added_from: source,
       deleted_at: null,
       notes: null,
     };
     newBookmarks.push({ entry: local, bm });
   }
 
+  // Which remote entry each local-only node ended up as, per the latest
+  // mutator run: the entry we added for it, or — when the file we wrote over
+  // already had that URL — the entry that was already there. Mapping a node to
+  // an id we minted but never uploaded would leave it pointing at nothing: its
+  // edits would be dropped and the next poll would create a second local copy.
+  const landedAs = new Map<string, string>(); // nodeId → ulid
+
   await updateBookmarksOrBootstrap(
     client,
     (current) => {
+      landedAs.clear();
       // Dedupe against the file we're actually writing over (it may have
-      // changed since our read, e.g. another device reconciled first).
-      const present = new Set<string>();
+      // changed since our read, e.g. another device reconciled first). As
+      // above, the FIRST active entry per URL is the one a node maps to.
+      const present = new Map<string, string>(); // url key → entry id
       for (const b of current.bookmarks) {
         if (b.deleted_at != null) continue;
         const k = keyOf(b.url);
-        if (k != null) present.add(k);
+        if (k != null && !present.has(k)) present.set(k, b.id);
       }
       let next = current;
-      for (const { bm } of newBookmarks) {
+      for (const { entry, bm } of newBookmarks) {
         const k = keyOf(bm.url);
-        if (k == null || present.has(k)) continue;
-        present.add(k);
+        if (k == null) continue;
+        const existingId = present.get(k);
+        if (existingId != null) {
+          landedAs.set(entry.nodeId, existingId);
+          continue;
+        }
+        present.set(k, bm.id);
         next = addBookmark(next, bm, nowIso);
+        landedAs.set(entry.nodeId, bm.id);
       }
       return next;
     },
-    `initial reconciliation from chrome@${machineId}`,
-    machineId,
+    `initial reconciliation from ${source}`,
+    source,
     nowIso,
   );
 
-  for (const { entry, bm } of newBookmarks) {
-    idMap.set(asUlid(bm.id), asNodeId(entry.nodeId));
+  for (const [nodeId, ulid] of landedAs) {
+    idMap.set(asUlid(ulid), asNodeId(nodeId));
   }
   await idMap.save();
 }
