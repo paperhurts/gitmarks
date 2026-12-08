@@ -555,6 +555,91 @@ describe("listeners", () => {
     expect(captured!.bookmarks[0]!.deleted_at).not.toBeNull();
   });
 
+  describe("deleting a bookmark that has no remote entry", () => {
+    const emptyRemote: BookmarksFile = { version: 1, updated_at: "x", bookmarks: [] };
+
+    /** Register listeners over an empty bookmarks.json; node-gone is mapped to an entry that isn't in it. */
+    async function setup() {
+      const seen: { next?: BookmarksFile; message?: string } = {};
+      const update = vi.fn(
+        async (_p: string, mutate: (f: BookmarksFile) => BookmarksFile, message: (next: BookmarksFile) => string) => {
+          seen.next = mutate(emptyRemote);
+          seen.message = message(seen.next);
+          return { data: seen.next, sha: "s", etag: "" };
+        },
+      );
+      const idMap = await IdMap.load();
+      idMap.set(asUlid("gone-ulid"), asNodeId("node-gone"));
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => idMap,
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      const mocks = browser.bookmarks as any;
+      const fireRemoved = mocks.onRemoved.addListener.mock.calls[0]![0];
+      return {
+        seen,
+        idMap,
+        created: mocks.onCreated.addListener.mock.calls[0]![0],
+        removed: (nodeId: string, url: string) =>
+          fireRemoved(nodeId, { parentId: BAR, index: 0, node: { id: nodeId, parentId: BAR, title: "t", url } }),
+      };
+    }
+
+    it("doesn't fail the flush, changes nothing remotely, and drops the stale mapping", async () => {
+      // e.g. the trash was emptied in the web UI before this device polled,
+      // or bookmarks.json was edited by hand.
+      const { seen, idMap, removed } = await setup();
+
+      removed("node-gone", "https://gone.example/");
+
+      await expect(flushPending()).resolves.toBeUndefined();
+      expect(seen.next).toBe(emptyRemote); // untouched, so nothing is written
+      expect(idMap.ulidForNode(asNodeId("node-gone"))).toBeUndefined();
+    });
+
+    it("doesn't hold up the other changes in the batch", async () => {
+      const { seen, created, removed } = await setup();
+
+      removed("node-gone", "https://gone.example/");
+      created("node-new", { id: "node-new", parentId: BAR, title: "New", url: "https://new.example/" });
+
+      await flushPending();
+
+      expect(seen.next!.bookmarks.map((b) => b.url)).toEqual(["https://new.example/"]);
+      expect(seen.message).toBe("sync 1 change(s) from chrome@ABCDE12F");
+    });
+
+    it("leaves the queue empty, so the next flush isn't a retry of the same batch", async () => {
+      const { removed } = await setup();
+      removed("node-gone", "https://gone.example/");
+      await flushPending();
+
+      const update = vi.fn();
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => IdMap.load(),
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      await flushPending();
+
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("handles a bookmarklet created and deleted before it could sync", async () => {
+      // The create is skipped (unsafe scheme), so the delete has nothing to tombstone.
+      const { seen, created, removed } = await setup();
+
+      created("node-js", { id: "node-js", parentId: BAR, title: "Bookmarklet", url: "javascript:void(0)" });
+      removed("node-js", "javascript:void(0)");
+
+      await expect(flushPending()).resolves.toBeUndefined();
+      expect(seen.next).toBe(emptyRemote);
+    });
+  });
+
   it("onRemoved for a suppressed URL is filtered out (no update)", async () => {
     const update = vi.fn();
     const client = fakeClient({ update });

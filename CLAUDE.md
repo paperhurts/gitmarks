@@ -6,12 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Five packages are merged to main and working:
 - `@gitmarks/core` (`packages/core/`) — schemas, GitHub Contents API client with optimistic concurrency, ULID/URL helpers (incl. opt-in tracking-param stripping), pure mutation helpers (incl. batched `addBookmarks`), tag helpers (`normalizeTag`/`canonicalTag`/`mergeTags`), example fixtures. 98 unit tests.
-- `@gitmarks/extension-shared` (`packages/extension-shared/`) — canonical owner of the cross-browser extension code: popup, options, background, all of `src/lib/`, and the chrome/browser stub. 196 unit tests live here. Consumed by both browser shells via `workspace:*`. Uses `browser.*` via `webextension-polyfill`.
+- `@gitmarks/extension-shared` (`packages/extension-shared/`) — canonical owner of the cross-browser extension code: popup, options, background, all of `src/lib/`, and the chrome/browser stub. 200 unit tests live here. Consumed by both browser shells via `workspace:*`. Uses `browser.*` via `webextension-polyfill`.
 - `@gitmarks/extension-chrome` (`packages/extension-chrome/`) — Chrome MV3 shell. Manifest + Vite/crxjs build + Playwright e2e (4 passing, 2 skipped — see issue history for the activeTab/Playwright limitation). Source files are thin entries that re-export from `extension-shared` via its `exports` map.
 - `@gitmarks/extension-firefox` (`packages/extension-firefox/`) — Firefox MV3 shell. Manifest + plain Vite build + manual smoke test (Playwright Firefox doesn't reliably drive WebExtensions). Targets Firefox 121+. **Firefox does NOT support `background.service_worker`** — its manifest uses an event-page background (`background.scripts` + `type: module`) running the same `background.ts` bundle; Chrome's manifest uses `service_worker` (issue #64). Load via `about:debugging` → "Load Temporary Add-on".
 - `@gitmarks/web` (`packages/web/`) — Vite + React + Tailwind SPA. List, search, tag management, bulk operations, trash, Netscape HTML export. Talks directly to GitHub via `@gitmarks/core`. Hash routing (`#/setup`, `#/`, `#/tags`, `#/trash`). Also bundled into each extension at `web/index.html` (see "Bundled web UI" below). 132 unit + component tests.
 
-Total: 426 unit + component tests across the monorepo, plus 11 Playwright e2e (9 passing, 2 skipped) in the Chrome shell. The web UI is auto-deployed to GitHub Pages by `.github/workflows/deploy-web.yml` on every push to `main` that touches `packages/web/**` or `packages/core/**`.
+Total: 430 unit + component tests across the monorepo, plus 11 Playwright e2e (9 passing, 2 skipped) in the Chrome shell. The web UI is auto-deployed to GitHub Pages by `.github/workflows/deploy-web.yml` on every push to `main` that touches `packages/web/**` or `packages/core/**`.
 
 Pending packages (in dependency order): Safari.
 
@@ -66,7 +66,7 @@ Cross-browser source — owns all popup, options, background, and `src/lib/` mod
   - `suppression.ts` — in-memory URL + nodeId TTL maps (2s) to prevent loop-back
   - `apply-remote.ts` — push a `BookmarksFile` state into `browser.bookmarks`; filters unsafe URL schemes (`javascript:`, `data:`, etc.) via `isSafeBookmarkUrl` from core
   - `reconcile.ts` — merge local tree and remote file by URL on cold start
-  - `listeners.ts` — `browser.bookmarks.*` listeners with 500ms global debounce, batched flush
+  - `listeners.ts` — `browser.bookmarks.*` listeners with 500ms global debounce, batched flush. A failed batch stays queued and is retried, so the mutator must never throw on data it can meet in the remote file — e.g. a delete whose entry is already gone is skipped, not an error
   - `background-core.ts` — dependency-injected `runMaybeReconcile` and `runPollRemoteOnce` (testable orchestration extracted from the SW entry)
   - `tag-suggest.ts` — `knownTags` (tags.json keys ∪ tags used on active bookmarks) and `suggestTags` (local ranking: same-host tags, title-word matches, popularity; prefix-filtered by typed text)
   - `tag-input.ts` — popup chip input (`TagInput`): Enter/comma commits, Enter on empty submits (= save), Backspace removes last; DOM via `createElement`/`textContent` only; chip colors from `tags.json` only if they pass the `#RRGGBB` guard

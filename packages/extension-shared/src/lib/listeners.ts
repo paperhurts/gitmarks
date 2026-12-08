@@ -314,8 +314,15 @@ function applyBatch(
       const ulid =
         idMap.ulidForNode(asNodeId(event.nodeId)) ?? createUlids.get(event.nodeId);
       if (ulid == null) continue;
-      file = softDeleteBookmark(file, ulid, nowIso);
+      // The local node is gone whatever the remote file says, so drop its mapping.
       toRemove.push(event.nodeId);
+      // The remote entry can already be gone too: trash emptied or tombstone
+      // GC'd before this device polled, bookmarks.json edited by hand, or a
+      // create in this batch that was skipped as unsafe. softDeleteBookmark
+      // throws for a missing id, and a batch that throws stays queued and
+      // fails again on every retry, blocking all later edits behind it.
+      if (!file.bookmarks.some((b) => b.id === ulid)) continue;
+      file = softDeleteBookmark(file, ulid, nowIso);
       changed.add(ulid);
     }
   }
