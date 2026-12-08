@@ -50,6 +50,10 @@ On a 409 it re-reads and replays `mutate` against the fresh data — so
 `mutate` MUST be a pure function. Do not close over state from before
 the call. Up to 3 attempts with exponential backoff (200ms / 400ms / 800ms).
 
+The commit message can also be a function of the value about to be written
+(`(next) => string`). It is called after `mutate` on every attempt, so a
+message such as `` `add ${n} bookmark(s)` `` describes the write that landed.
+
 ## Errors
 
 All client errors subclass `GitHubError`:

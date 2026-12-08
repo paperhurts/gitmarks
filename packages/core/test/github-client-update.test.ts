@@ -91,6 +91,29 @@ describe("GitHubClient.update", () => {
     expect(finalPut.sha).toBe("sha9");
   });
 
+  it("derives the commit message from the value each attempt writes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(readBody({ n: 1 }, "sha1"))
+      .mockResolvedValueOnce(conflict())
+      .mockResolvedValueOnce(readBody({ n: 5 }, "sha9"))
+      .mockResolvedValueOnce(writeOk("sha10"));
+    const client = mkClient(fetchMock);
+
+    await client.update<{ n: number }>(
+      "bookmarks.json",
+      (curr) => ({ n: curr.n + 1 }),
+      (next) => `set n to ${next.n}`,
+      { baseDelayMs: 0 },
+    );
+
+    const messageOf = (call: number): string =>
+      JSON.parse(fetchMock.mock.calls[call]![1]!.body as string).message;
+    expect(messageOf(1)).toBe("set n to 2");
+    // The replay ran against fresh data, so its message describes that result.
+    expect(messageOf(3)).toBe("set n to 6");
+  });
+
   it("throws GitHubConflictError after maxAttempts conflicts", async () => {
     const fetchMock = vi
       .fn()
