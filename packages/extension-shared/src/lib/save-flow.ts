@@ -15,6 +15,7 @@ import {
 } from "@gitmarks/core";
 import { buildBookmark } from "./bookmark-factory.js";
 import { updateBookmarksOrBootstrap } from "./bookmarks-file.js";
+import { isNetworkFailureMessage, NETWORK_ERROR_MESSAGE } from "./network-error.js";
 
 export interface PageInfo {
   url: string;
@@ -202,8 +203,8 @@ function classify(err: unknown): SaveFailure {
     return { ok: false, kind: "unknown", message: err.message };
   }
   const message = err instanceof Error ? err.message : String(err);
-  if (message.includes("Failed to fetch") || message.includes("NetworkError")) {
-    return { ok: false, kind: "unknown", message: "Network error — check your connection and try again." };
+  if (isNetworkFailureMessage(message)) {
+    return { ok: false, kind: "unknown", message: NETWORK_ERROR_MESSAGE };
   }
   return { ok: false, kind: "unknown", message };
 }
