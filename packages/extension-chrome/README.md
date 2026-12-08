@@ -141,7 +141,9 @@ After loading the unpacked extension and completing first-run setup:
 - [ ] Drag any URL to your Chrome bookmarks bar. Wait ~1 second.
       Refresh `bookmarks.json` on github.com — the entry appears with
       `folder: ""` and `added_from: "chrome@<machineId>"` (`brave@…` or
-      `edge@…` when the extension runs in Brave or Edge).
+      `edge@…` when the extension runs in Brave or Edge — the Brave label
+      is confirmed in a real Brave; the Edge one follows Microsoft's
+      documented brand name and still needs this check run in Edge).
 - [ ] Right-click that bookmark → Edit → change the title. Wait ~1s,
       refresh GitHub. The `title` field updates and `updated_at` advances.
 - [ ] Delete the bookmark from Chrome. Refresh GitHub. The entry now

@@ -14,6 +14,10 @@ export type BrowserLabel = "chrome" | "firefox" | "safari" | "brave" | "edge";
  * Brands are used rather than `navigator.brave` because one install must
  * always get one label, and brands are readable in both the popup and the
  * background worker.
+ *
+ * Checked against a real Brave (154): "Brave" is in the list in pages and in
+ * workers. "Microsoft Edge" is the name Microsoft documents; it has not been
+ * run against a real Edge. A browser that reports neither is "chrome".
  */
 export function browserLabel(
   extensionUrl: string,

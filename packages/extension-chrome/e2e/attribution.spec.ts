@@ -10,6 +10,13 @@ import { test, expect } from "./fixtures";
 // storage.onChanged → reconcile → GitHubClient writes. It is the same trigger
 // as reconcile-roundtrip.spec.ts, which needs live credentials and so skips
 // in CI.
+//
+// The mock and its record live on the worker's global scope, so they do not
+// survive a worker restart. Chromium only stops an idle extension worker after
+// 30 seconds, so every wait here is kept well under that, and a lost mock is
+// reported as such instead of as a confusing TypeError. (After a restart the
+// worker would be talking to the real API again, with the made-up token and
+// repo below: GitHub would just reject it.)
 
 interface SeenWrites {
   machineId: string | undefined;
@@ -77,7 +84,12 @@ test.describe("write attribution (real service worker, mocked GitHub)", () => {
 
     const seen = (): Promise<SeenWrites> =>
       serviceWorker.evaluate(async () => {
-        const g = globalThis as unknown as { __puts: Array<{ message: string; content: string }> };
+        const g = globalThis as unknown as { __puts?: Array<{ message: string; content: string }> };
+        if (g.__puts == null) {
+          throw new Error(
+            "the service worker restarted mid-test: the GitHub mock and its record of writes are gone",
+          );
+        }
         const stored = await chrome.storage.local.get("gitmarks:machineId");
         return {
           machineId: stored["gitmarks:machineId"] as string | undefined,
@@ -96,7 +108,8 @@ test.describe("write attribution (real service worker, mocked GitHub)", () => {
     // 4) Wait for the upload to land.
     await expect
       .poll(async () => (await seen()).puts.flatMap((p) => p.entries.map(([u]) => u)), {
-        timeout: 30_000,
+        // Under Chromium's 30s idle limit for extension workers (see top).
+        timeout: 20_000,
         message: "the background never uploaded the bookmark",
       })
       .toContain(url);
