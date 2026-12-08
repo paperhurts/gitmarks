@@ -140,7 +140,8 @@ After loading the unpacked extension and completing first-run setup:
 **Native tree sync (new in v0.2):**
 - [ ] Drag any URL to your Chrome bookmarks bar. Wait ~1 second.
       Refresh `bookmarks.json` on github.com — the entry appears with
-      `folder: ""` and `added_from: "chrome@<machineId>"`.
+      `folder: ""` and `added_from: "chrome@<machineId>"` (`brave@…` or
+      `edge@…` when the extension runs in Brave or Edge).
 - [ ] Right-click that bookmark → Edit → change the title. Wait ~1s,
       refresh GitHub. The `title` field updates and `updated_at` advances.
 - [ ] Delete the bookmark from Chrome. Refresh GitHub. The entry now
