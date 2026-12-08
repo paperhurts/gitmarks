@@ -6,7 +6,7 @@ import { useSelection } from "../hooks/useSelection.js";
 import { BookmarkList } from "../components/BookmarkList.js";
 import { BulkActionsBar } from "../components/BulkActionsBar.js";
 import { DuplicatesNotice } from "../components/DuplicatesNotice.js";
-import { dedupeBookmarks, findDuplicates } from "../lib/dedupe.js";
+import { dedupeBookmarks, dedupeMessage, findDuplicates } from "../lib/dedupe.js";
 import { SearchBar } from "../components/SearchBar.js";
 import { TagFilter } from "../components/TagFilter.js";
 import { Layout, type LayoutStatus } from "../components/Layout.js";
@@ -16,6 +16,8 @@ import {
   bulkRemoveTag,
   bulkSetFolder,
   bulkSoftDelete,
+  moveToTrashMessage,
+  type CommitMessage,
 } from "../lib/bulk-mutations.js";
 import { toNetscapeHtml } from "../lib/netscape-export.js";
 import { downloadString } from "../lib/download.js";
@@ -89,7 +91,7 @@ export function ListPage({ client }: Props) {
   }
 
   async function runBulk(
-    message: string,
+    message: string | CommitMessage,
     mutator: (f: BookmarksFile) => BookmarksFile,
   ) {
     setWriteError(null);
@@ -124,10 +126,7 @@ export function ListPage({ client }: Props) {
               summary={duplicates}
               busy={writing}
               onConfirm={() =>
-                runBulk(
-                  `dedupe: move ${duplicates.extra} duplicate entries to trash`,
-                  dedupeBookmarks(new Date().toISOString()),
-                )
+                runBulk(dedupeMessage, dedupeBookmarks(new Date().toISOString()))
               }
             />
           )}
@@ -146,7 +145,7 @@ export function ListPage({ client }: Props) {
                 runBulk(`bulk: set folder ${folder}`, bulkSetFolder(ids(), folder, new Date().toISOString()))
               }
               onDelete={() =>
-                runBulk(`bulk: move ${ids().length} to trash`, bulkSoftDelete(ids(), new Date().toISOString()))
+                runBulk(moveToTrashMessage, bulkSoftDelete(ids(), new Date().toISOString()))
               }
               onClear={() => selection.clear()}
             />

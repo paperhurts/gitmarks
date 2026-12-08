@@ -100,6 +100,26 @@ describe("useGitmarksData", () => {
     expect(result.current.bookmarksFile).toEqual(updatedFile);
   });
 
+  it("writeBookmarks() hands a message function to client.update untouched", async () => {
+    const update = vi.fn().mockResolvedValue({
+      data: { version: 1, updated_at: "2026-05-25T00:00:00Z", bookmarks: [] },
+      sha: "b2",
+      etag: '"b2"',
+    });
+    const client = fakeClient({ update } as any);
+    const { result } = renderHook(() => useGitmarksData(client));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    const mutator = (f: BookmarksFile) => f;
+    const message = (next: BookmarksFile, current: BookmarksFile) =>
+      `changed ${next.bookmarks.length - current.bookmarks.length}`;
+    await act(async () => {
+      await result.current.writeBookmarks(mutator, message);
+    });
+
+    expect(update).toHaveBeenCalledWith("bookmarks.json", mutator, message);
+  });
+
   it("sets error when initial read throws", async () => {
     const client = fakeClient({
       read: vi.fn().mockRejectedValue(new Error("boom")),

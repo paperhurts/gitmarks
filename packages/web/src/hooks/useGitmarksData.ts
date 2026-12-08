@@ -47,19 +47,26 @@ async function readTagsOrEmpty(client: GitHubClient): Promise<Loaded<TagsFile>> 
   }
 }
 
+type WriteMessage<T> = string | ((next: T, current: T) => string);
+
 export interface UseGitmarksData {
   bookmarksFile: BookmarksFile | null;
   tagsFile: TagsFile | null;
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
+  /**
+   * `message` may be a function: GitHubClient.update calls it after `mutate`,
+   * with the file being written and the one it replaces, so a commit message
+   * can report what the write actually did.
+   */
   writeBookmarks: (
     mutate: (f: BookmarksFile) => BookmarksFile,
-    message: string,
+    message: WriteMessage<BookmarksFile>,
   ) => Promise<void>;
   writeTags: (
     mutate: (f: TagsFile) => TagsFile,
-    message: string,
+    message: WriteMessage<TagsFile>,
   ) => Promise<void>;
 }
 
@@ -113,7 +120,7 @@ export function useGitmarksData(client: GitHubClient): UseGitmarksData {
   }, [bookmarks, tags, client, loadInitial]);
 
   const writeBookmarks = useCallback(
-    async (mutate: (f: BookmarksFile) => BookmarksFile, message: string) => {
+    async (mutate: (f: BookmarksFile) => BookmarksFile, message: WriteMessage<BookmarksFile>) => {
       const result = await client.update<BookmarksFile>("bookmarks.json", mutate, message);
       if (!mounted.current) return;
       setBookmarks({ data: result.data, etag: result.etag, sha: result.sha });
@@ -122,7 +129,7 @@ export function useGitmarksData(client: GitHubClient): UseGitmarksData {
   );
 
   const writeTags = useCallback(
-    async (mutate: (f: TagsFile) => TagsFile, message: string) => {
+    async (mutate: (f: TagsFile) => TagsFile, message: WriteMessage<TagsFile>) => {
       const result = await client.update<TagsFile>("tags.json", mutate, message);
       if (!mounted.current) return;
       setTags({ data: result.data, etag: result.etag, sha: result.sha });
