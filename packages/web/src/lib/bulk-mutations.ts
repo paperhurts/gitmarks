@@ -1,5 +1,5 @@
 import type { Bookmark, BookmarksFile } from "@gitmarks/core";
-import { gcTombstones, updateBookmarks } from "@gitmarks/core";
+import { updateBookmarks } from "@gitmarks/core";
 
 type Mutator = (file: BookmarksFile) => BookmarksFile;
 
@@ -31,8 +31,9 @@ type Patch = Partial<Omit<Bookmark, "id">>;
  * change (it returns null), so untouched entries keep their `updated_at`.
  * Returns the file itself when nothing changes at all, which makes
  * GitHubClient.update skip the write instead of committing a no-op.
- * A selected id that is not in the file is still an error (updateBookmarks
- * throws "bookmark not found").
+ * A selected id that is no longer in the file (another device deleted it and
+ * the trash was emptied since this page loaded) is skipped too: there is
+ * nothing to do for it, and it must not fail the action for the rest.
  */
 function patchSelected(
   file: BookmarksFile,
@@ -44,7 +45,8 @@ function patchSelected(
   const patches: Array<{ id: string; patch: Patch }> = [];
   for (const id of ids) {
     const existing = byId.get(id);
-    const patch = existing == null ? {} : patchFor(existing);
+    if (existing == null) continue;
+    const patch = patchFor(existing);
     if (patch != null) patches.push({ id, patch });
   }
   if (patches.length === 0) return file;
@@ -86,10 +88,17 @@ export function bulkRestore(ids: string[], nowIso: string): Mutator {
  * history keeps them). A device that hasn't polled since the deletes keeps
  * its local copies, since it never sees their tombstones.
  *
+ * Every tombstone goes, whatever its timestamp: comparing deleted_at with this
+ * device's clock (as age-based GC does) would keep one written by a device
+ * whose clock runs ahead.
+ *
  * Returns the file itself when the trash is already empty (another device got
  * there first), which makes GitHubClient.update skip the write.
  */
 export function emptyTrash(nowIso: string): Mutator {
-  return (file) =>
-    file.bookmarks.some((b) => b.deleted_at != null) ? gcTombstones(file, 0, nowIso) : file;
+  return (file) => {
+    const kept = file.bookmarks.filter((b) => b.deleted_at == null);
+    if (kept.length === file.bookmarks.length) return file;
+    return { ...file, updated_at: nowIso, bookmarks: kept };
+  };
 }

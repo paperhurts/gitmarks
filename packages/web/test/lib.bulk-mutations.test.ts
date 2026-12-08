@@ -108,9 +108,10 @@ describe("bulkRestore", () => {
     expect(next.bookmarks[3]!.updated_at).toBe(now);
   });
 
-  it("throws via updateBookmarks when an id is missing", () => {
+  it("skips an id that is no longer in the file", () => {
+    // e.g. the trash was emptied on another device after this page loaded.
     const mutator = bulkRestore(["01HXYZ8K7M9P3RQ2V5W6Z8B0CZ"], now);
-    expect(() => mutator(file)).toThrow(/not found/);
+    expect(mutator(file)).toBe(file);
   });
 });
 
@@ -157,6 +158,14 @@ describe("commit messages derived from the write", () => {
     expect(emptyTrashMessage(next, current)).toBe("empty trash (2 entries)");
   });
 
+  it("empty trash removes a tombstone dated after this device's clock", () => {
+    // Written by a device whose clock runs ahead; age-based GC would keep it.
+    const current = f([mk({ id: A }), mk({ id: B, deleted_at: "2026-11-08T12:05:00Z" })]);
+    const next = emptyTrash(now)(current);
+    expect(next.bookmarks.map((b) => b.id)).toEqual([A]);
+    expect(emptyTrashMessage(next, current)).toBe("empty trash (1 entries)");
+  });
+
   it("empty trash hands the file back untouched when there is nothing in the trash", () => {
     const current = f([mk({ id: A })]);
     // The very same object: GitHubClient.update() skips the write for that.
@@ -193,7 +202,10 @@ describe("bulk actions that change nothing", () => {
     expect(next.bookmarks[3]!.deleted_at).toBe("2026-05-20T00:00:00Z");
   });
 
-  it("still fails on an id that is not in the file, even if nothing else changes", () => {
-    expect(() => bulkAddTag([A, "01HXYZ8K7M9P3RQ2V5W6Z8B0CZ"], "daily", now)(file)).toThrow(/not found/);
+  it("an id that is gone from the file does not fail the action for the rest", () => {
+    const GONE = "01HXYZ8K7M9P3RQ2V5W6Z8B0CZ";
+    const next = bulkAddTag([GONE, C], "daily", now)(file);
+    expect(next.bookmarks[2]!.tags).toEqual(["daily"]);
+    expect(next.bookmarks).toHaveLength(file.bookmarks.length);
   });
 });
