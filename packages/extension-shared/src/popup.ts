@@ -9,7 +9,7 @@ import {
   type TagsFile,
 } from "@gitmarks/core";
 import { loadSettings, SettingsCorruptError } from "./lib/settings.js";
-import { getMachineId } from "./lib/machine-id.js";
+import { getWriteSource } from "./lib/machine-id.js";
 import {
   saveBookmark,
   saveAllTabs,
@@ -200,11 +200,11 @@ async function render(): Promise<void> {
     status.textContent = "";
     let result: SaveResult;
     try {
-      const machineId = await getMachineId();
+      const source = await getWriteSource();
       result = await saveBookmark(
         makeClient(),
         { url: tab.url!, title: tab.title ?? tab.url! },
-        machineId,
+        source,
         new Date().toISOString(),
         {
           stripTrackingParams: settings.stripTrackingParams,
@@ -246,7 +246,7 @@ async function render(): Promise<void> {
     status.textContent = "";
     let result: SaveAllTabsResult;
     try {
-      const machineId = await getMachineId();
+      const source = await getWriteSource();
       // currentWindow only — cross-window is out of scope.
       const tabs = await browser.tabs.query({ currentWindow: true });
       // Only real web pages. isSafeBookmarkUrl (the XSS guard) also allows
@@ -260,7 +260,7 @@ async function render(): Promise<void> {
         )
         .map((t) => ({ url: t.url, title: t.title ?? t.url }));
       const nowIso = new Date().toISOString();
-      result = await saveAllTabs(makeClient(), pages, machineId, nowIso, {
+      result = await saveAllTabs(makeClient(), pages, source, nowIso, {
         stripTrackingParams: settings.stripTrackingParams,
         folder: `Session ${nowIso.slice(0, 10)}`,
         tags: [...tagInput.tags],

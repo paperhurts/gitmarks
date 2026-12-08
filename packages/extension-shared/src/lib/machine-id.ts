@@ -1,4 +1,5 @@
 import browser from "webextension-polyfill";
+import { browserLabelFromExtensionUrl, writeSource, type WriteSource } from "./write-source.js";
 
 const KEY = "gitmarks:machineId";
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // Crockford base32
@@ -20,4 +21,14 @@ export async function getMachineId(): Promise<string> {
   const fresh = newId();
   await browser.storage.local.set({ [KEY]: fresh });
   return fresh;
+}
+
+/**
+ * This install's `<browser>@<machineId>`. Call it at the edges (popup click
+ * handlers, the background entry) and pass the result down — the save,
+ * listener and reconcile code takes it as an argument so it stays testable.
+ */
+export async function getWriteSource(): Promise<WriteSource> {
+  const label = browserLabelFromExtensionUrl(browser.runtime.getURL(""));
+  return writeSource(label, await getMachineId());
 }

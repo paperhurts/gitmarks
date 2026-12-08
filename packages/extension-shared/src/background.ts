@@ -1,7 +1,7 @@
 import browser from "webextension-polyfill";
 import { GitHubClient } from "@gitmarks/core";
 import { loadSettings, type Settings, SETTINGS_KEY } from "./lib/settings.js";
-import { getMachineId } from "./lib/machine-id.js";
+import { getWriteSource } from "./lib/machine-id.js";
 import { IdMap } from "./lib/id-mapping.js";
 import { reconcile } from "./lib/reconcile.js";
 import { registerListeners } from "./lib/listeners.js";
@@ -64,9 +64,9 @@ async function maybeReconcile(): Promise<void> {
       const { bar, other } = await getBarOtherIds();
       const client = buildClient(settings);
       const idMap = await IdMap.load();
-      const machineId = await getMachineId();
+      const source = await getWriteSource();
       const nowIso = new Date().toISOString();
-      await reconcile(client, idMap, bar, other, machineId, nowIso, settings.stripTrackingParams);
+      await reconcile(client, idMap, bar, other, source, nowIso, settings.stripTrackingParams);
     },
     setStorage: (items) => browser.storage.local.set(items),
     removeStorage: (key) => browser.storage.local.remove(key),
@@ -103,7 +103,7 @@ registerListeners({
   },
   getIdMap: async () => IdMap.load(),
   getBarOtherIds,
-  getMachineId,
+  getSource: getWriteSource,
   getStripTrackingParams: async () => {
     const s = await loadSettings();
     return s?.stripTrackingParams ?? false;

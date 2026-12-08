@@ -17,6 +17,7 @@ import { type IdMap, asUlid, asNodeId } from "./id-mapping.js";
 import { isSuppressed, isNodeSuppressed } from "./suppression.js";
 import { updateBookmarksOrBootstrap } from "./bookmarks-file.js";
 import { LAST_ERROR_KEY, type LastErrorRecord } from "./background-core.js";
+import type { WriteSource } from "./write-source.js";
 
 const DEBOUNCE_MS = 500;
 const MAX_BACKOFF_MS = 60_000;
@@ -31,7 +32,8 @@ export interface ListenerDeps {
   getClient: () => Promise<GitHubClient>;
   getIdMap: () => Promise<IdMap>;
   getBarOtherIds: () => Promise<{ bar: string; other: string }>;
-  getMachineId: () => Promise<string>;
+  /** `<browser>@<machineId>` of this install, for `added_from` and commit messages. */
+  getSource: () => Promise<WriteSource>;
   /** Defaults to false if not provided (preserves current behavior in tests). */
   getStripTrackingParams?: () => Promise<boolean>;
 }
@@ -153,7 +155,7 @@ export async function flushPending(): Promise<void> {
   const batch = pending.slice();  // snapshot, but don't clear yet
 
   const idMap = await deps.getIdMap();
-  const machineId = await deps.getMachineId();
+  const source = await deps.getSource();
   const stripTrackingParams = (await deps.getStripTrackingParams?.()) ?? false;
   const nowIso = new Date().toISOString();
 
@@ -218,10 +220,10 @@ export async function flushPending(): Promise<void> {
     (current) => {
       toAdd.length = 0;
       toRemove.length = 0;
-      return applyBatch(current, surviving, idMap, createUlids, machineId, nowIso, stripTrackingParams, toAdd, toRemove);
+      return applyBatch(current, surviving, idMap, createUlids, source, nowIso, stripTrackingParams, toAdd, toRemove);
     },
-    `sync ${surviving.length} change(s) from chrome@${machineId}`,
-    machineId,
+    `sync ${surviving.length} change(s) from ${source}`,
+    source,
     nowIso,
   );
 
@@ -243,7 +245,7 @@ function applyBatch(
   batch: Pending[],
   idMap: IdMap,
   createUlids: Map<string, string>,
-  machineId: string,
+  source: WriteSource,
   nowIso: string,
   stripTrackingParams: boolean,
   toAdd: Array<{ ulid: string; nodeId: string }>,
@@ -268,7 +270,7 @@ function applyBatch(
         tags: [],
         added_at: nowIso,
         updated_at: nowIso,
-        added_from: `chrome@${machineId}`,
+        added_from: source,
         deleted_at: null,
         notes: null,
       };

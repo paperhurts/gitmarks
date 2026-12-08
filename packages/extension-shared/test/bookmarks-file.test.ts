@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import type { BookmarksFile, GitHubClient } from "@gitmarks/core";
 import { GitHubAuthError, GitHubNotFoundError } from "@gitmarks/core";
 import { updateBookmarksOrBootstrap, TOMBSTONE_TTL_DAYS } from "../src/lib/bookmarks-file.js";
+import { writeSource } from "../src/lib/write-source.js";
+
+const source = writeSource("firefox", "ABCDE12F");
 
 function fakeClient(over: any): GitHubClient {
   return over as GitHubClient;
@@ -20,7 +23,7 @@ describe("updateBookmarksOrBootstrap", () => {
         client,
         (c) => c,
         "msg",
-        "machine",
+        source,
         "2026-05-23T00:00:00Z",
       ),
     ).rejects.toBeInstanceOf(GitHubAuthError);
@@ -43,7 +46,7 @@ describe("updateBookmarksOrBootstrap", () => {
       client,
       (c) => c,
       "msg",
-      "machine",
+      source,
       "2026-05-23T00:00:00Z",
     );
 
@@ -51,7 +54,27 @@ describe("updateBookmarksOrBootstrap", () => {
     const writeCall = write.mock.calls[0] as unknown as [string, BookmarksFile, string];
     expect(writeCall[0]).toBe("bookmarks.json");
     expect(writeCall[1].bookmarks).toEqual([]);
+    expect(writeCall[2]).toBe("initialize bookmarks.json from firefox@ABCDE12F");
     expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands a message function through to client.update untouched", async () => {
+    const update = vi.fn(async (_p: string, mutate: any, _message: unknown) => ({
+      data: mutate({ version: 1, updated_at: "x", bookmarks: [] }),
+      sha: "s",
+      etag: "",
+    }));
+    const message = (next: BookmarksFile) => `wrote ${next.bookmarks.length}`;
+
+    await updateBookmarksOrBootstrap(
+      fakeClient({ update }),
+      (c) => c,
+      message,
+      source,
+      "2026-05-23T00:00:00Z",
+    );
+
+    expect(update.mock.calls[0]![2]).toBe(message);
   });
 });
 
@@ -83,7 +106,7 @@ describe("tombstone GC on write", () => {
     await updateBookmarksOrBootstrap(
       fakeClient({ update }),
       (c) => ({ ...c, bookmarks: [...c.bookmarks, added] }),
-      "msg", "machine", NOW,
+      "msg", source, NOW,
     );
     expect(written!.bookmarks.map((b) => b.id)).toEqual(["live", "recent", "new"]);
   });
@@ -97,7 +120,7 @@ describe("tombstone GC on write", () => {
       results.push(mutate(current), mutate(current));
       return { data: results[1], sha: "s", etag: "" };
     });
-    await updateBookmarksOrBootstrap(fakeClient({ update }), (c) => c, "msg", "machine", NOW);
+    await updateBookmarksOrBootstrap(fakeClient({ update }), (c) => c, "msg", source, NOW);
     expect(results.every((r) => r.bookmarks.length === 0)).toBe(true);
     expect(current.bookmarks).toHaveLength(1); // input not mutated
   });

@@ -7,10 +7,11 @@ import {
 } from "../src/lib/listeners.js";
 import { IdMap, asUlid, asNodeId } from "../src/lib/id-mapping.js";
 import { suppress } from "../src/lib/suppression.js";
+import { writeSource } from "../src/lib/write-source.js";
 
 const BAR = "bar-id";
 const OTHER = "other-id";
-const machineId = "ABCDE12F";
+const source = writeSource("chrome", "ABCDE12F");
 
 function fakeClient(over: any): GitHubClient {
   return over as GitHubClient;
@@ -30,7 +31,7 @@ describe("listeners", () => {
       getClient: async () => fakeClient({}),
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
     expect(browser.bookmarks.onCreated.addListener).toHaveBeenCalledTimes(1);
     expect(browser.bookmarks.onChanged.addListener).toHaveBeenCalledTimes(1);
@@ -50,7 +51,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -71,6 +72,35 @@ describe("listeners", () => {
     expect(result.bookmarks[0]!.url).toBe("https://new.example/");
   });
 
+  it("attributes synced creates and the commit to the browser the listener runs in", async () => {
+    let written: BookmarksFile | null = null;
+    const update = vi.fn(async (_p: string, mutate: any, _message: string) => {
+      written = mutate({ version: 1, updated_at: "x", bookmarks: [] });
+      return { data: written, sha: "s", etag: "" };
+    });
+    const idMap = await IdMap.load();
+
+    registerListeners({
+      getClient: async () => fakeClient({ update }),
+      getIdMap: async () => idMap,
+      getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+      getSource: async () => writeSource("firefox", "ABCDE12F"),
+    });
+
+    const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
+    createListener("node-new", {
+      id: "node-new",
+      parentId: BAR,
+      title: "New",
+      url: "https://new.example/",
+    });
+
+    await flushPending();
+
+    expect(written!.bookmarks[0]!.added_from).toBe("firefox@ABCDE12F");
+    expect(update.mock.calls[0]![2]).toBe("sync 1 change(s) from firefox@ABCDE12F");
+  });
+
   it("flush skips events for suppressed URLs", async () => {
     const update = vi.fn(async (_p: string, mutate: any) => ({ data: mutate({ version: 1, updated_at: "x", bookmarks: [] }), sha: "s", etag: "" }));
     const client = fakeClient({ update });
@@ -80,7 +110,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     suppress("https://suppressed.example/");
@@ -106,7 +136,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -147,7 +177,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -202,7 +232,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const changeListener = (browser.bookmarks.onChanged.addListener as any).mock.calls[0]![0];
@@ -247,7 +277,7 @@ describe("listeners", () => {
       getClient: async () => fakeClient({ update }),
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const changeListener = (browser.bookmarks.onChanged.addListener as any).mock.calls[0]![0];
@@ -283,7 +313,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -317,7 +347,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const { suppressNode } = await import("../src/lib/suppression.js");
@@ -339,7 +369,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const removeListener = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
@@ -371,7 +401,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const changeListener = (browser.bookmarks.onChanged.addListener as any).mock.calls[0]![0];
@@ -415,7 +445,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const removeListener = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
@@ -448,7 +478,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const removeListener = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
@@ -476,7 +506,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const removeListener = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
@@ -503,7 +533,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -558,7 +588,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => idMap,
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const changeListener = (browser.bookmarks.onChanged.addListener as any).mock.calls[0]![0];
@@ -592,7 +622,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
@@ -633,7 +663,7 @@ describe("listeners", () => {
       getClient: async () => client,
       getIdMap: async () => IdMap.load(),
       getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
-      getMachineId: async () => machineId,
+      getSource: async () => source,
     });
 
     const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];

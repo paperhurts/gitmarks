@@ -70,12 +70,9 @@ version Chrome uses) need a manual check:
 - [ ] Navigate to any page, click the toolbar icon → "Save this page".
       Cyan "✓ saved" within ~2s, then the popup auto-closes after ~1.2s
       (popup uses the web UI palette). Refresh `bookmarks.json` on
-      github.com — the new entry appears with `added_from: "chrome@<id>"`.
-      (The `chrome@` prefix is intentional — the polyfill exposes the
-      same `browser.*` namespace, but the machine-id helper writes the
-      prefix that the Chrome extension uses too. We may revisit this if
-      cross-browser disambiguation matters; for now, all `added_from`
-      values carry `chrome@` regardless of browser.)
+      github.com — the new entry appears with `added_from: "firefox@<id>"`,
+      and the commit message ends with the same `firefox@<id>`. (Entries
+      saved by older builds say `chrome@<id>`; they are left as they are.)
 - [ ] **Popup tags:** tag box is focused on open; suggestions appear;
       Enter commits a chip, Enter on empty saves; the GitHub entry carries the
       tags. Reopening on the same page shows "Already saved" + **Update tags**

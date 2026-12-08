@@ -79,7 +79,7 @@ A serverless cross-browser bookmark sync system. Two clients — a browser exten
 - `url` — normalized: trailing slashes stripped, fragments dropped unless `#!` (hashbang routes).
 - `folder` — string path with `/` separator. `""` means root. Folder structure is derived, not stored separately.
 - `tags` — lowercase strings. Web UI only; not reflected in native browser tree.
-- `added_from` — `<browser>@<machine>` for debugging.
+- `added_from` — `<browser>@<machine>` for debugging. `<browser>` is `chrome`, `firefox` or `safari` (Chromium derivatives report `chrome`); `<machine>` is a random per-install id. Set once when the entry is created, never rewritten. The same string appears in every extension commit message. (Builds before December 2026 wrote `chrome` from every browser, so older Firefox entries say `chrome@…`.)
 - `updated_at` — set on every PATCH. Used for last-write-wins conflict resolution.
 - `deleted_at` — soft delete tombstone. GC'd from the JSON after 30 days. Git history retains everything forever.
 

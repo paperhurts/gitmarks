@@ -15,6 +15,7 @@ import {
 import { applyRemoteChanges } from "./apply-remote.js";
 import { type IdMap, asUlid, asNodeId } from "./id-mapping.js";
 import { updateBookmarksOrBootstrap, BOOKMARKS_PATH } from "./bookmarks-file.js";
+import type { WriteSource } from "./write-source.js";
 
 interface LocalEntry {
   nodeId: string;
@@ -27,7 +28,7 @@ export async function reconcile(
   idMap: IdMap,
   bookmarksBarId: string,
   otherBookmarksId: string,
-  machineId: string,
+  source: WriteSource,
   nowIso: string,
   stripTrackingParams = false,
 ): Promise<void> {
@@ -97,7 +98,7 @@ export async function reconcile(
       tags: [],
       added_at: nowIso,
       updated_at: nowIso,
-      added_from: `chrome@${machineId}`,
+      added_from: source,
       deleted_at: null,
       notes: null,
     };
@@ -124,8 +125,8 @@ export async function reconcile(
       }
       return next;
     },
-    `initial reconciliation from chrome@${machineId}`,
-    machineId,
+    `initial reconciliation from ${source}`,
+    source,
     nowIso,
   );
 

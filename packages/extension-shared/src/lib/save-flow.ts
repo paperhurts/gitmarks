@@ -15,6 +15,7 @@ import {
 } from "@gitmarks/core";
 import { buildBookmark } from "./bookmark-factory.js";
 import { updateBookmarksOrBootstrap } from "./bookmarks-file.js";
+import type { WriteSource } from "./write-source.js";
 
 export interface PageInfo {
   url: string;
@@ -69,14 +70,14 @@ export interface SaveBookmarkOptions extends SaveOptions {
 export async function saveBookmark(
   client: GitHubClient,
   page: PageInfo,
-  machineId: string,
+  source: WriteSource,
   nowIso: string,
   opts: SaveBookmarkOptions = {},
 ): Promise<SaveResult> {
   const bookmark = buildBookmark({
     url: page.url,
     title: page.title,
-    machineId,
+    source,
     nowIso,
     tags: opts.tags ?? [],
     ...(opts.stripTrackingParams !== undefined
@@ -84,8 +85,8 @@ export async function saveBookmark(
       : {}),
   });
   const commitMsg = opts.replaceTags
-    ? `update bookmark tags from chrome@${machineId}`
-    : `add bookmark from chrome@${machineId}`;
+    ? `update bookmark tags from ${source}`
+    : `add bookmark from ${source}`;
 
   // Set by the final (possibly replayed) mutator run, so they describe the
   // state that actually committed.
@@ -113,7 +114,7 @@ export async function saveBookmark(
         return updateBookmark(current, existing.id, { tags }, nowIso);
       },
       commitMsg,
-      machineId,
+      source,
       nowIso,
     );
     return { ok: true, bookmark: saved, outcome };
@@ -133,7 +134,7 @@ export async function saveBookmark(
 export async function saveAllTabs(
   client: GitHubClient,
   pages: PageInfo[],
-  machineId: string,
+  source: WriteSource,
   nowIso: string,
   opts: SaveOptions & { folder?: string } = {},
 ): Promise<SaveAllTabsResult> {
@@ -145,7 +146,7 @@ export async function saveAllTabs(
     buildBookmark({
       url: p.url,
       title: p.title,
-      machineId,
+      source,
       nowIso,
       folder: opts.folder ?? "",
       tags: opts.tags ?? [],
@@ -159,10 +160,13 @@ export async function saveAllTabs(
     return { ok: true, saved: 0, skippedUnsafe, skippedDuplicate: 0, total };
   }
 
-  const commitMsg = `add ${candidates.length} bookmark(s) from open tabs (chrome@${machineId})`;
   // Captured from the final (possibly replayed) mutator run — deterministic
   // given the file state that actually committed, so the count is authoritative.
   let saved = 0;
+  // A function, not a string: the number actually added is only known once
+  // the mutator has de-duped against the current file. update() asks for the
+  // message after each mutator run, so the commit says what that run added.
+  const commitMsg = (): string => `add ${saved} bookmark(s) from open tabs (${source})`;
   try {
     await updateBookmarksOrBootstrap(
       client,
@@ -172,7 +176,7 @@ export async function saveAllTabs(
         return next;
       },
       commitMsg,
-      machineId,
+      source,
       nowIso,
     );
     return {

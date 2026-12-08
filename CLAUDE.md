@@ -5,13 +5,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project status
 
 Five packages are merged to main and working:
-- `@gitmarks/core` (`packages/core/`) — schemas, GitHub Contents API client with optimistic concurrency, ULID/URL helpers (incl. opt-in tracking-param stripping), pure mutation helpers (incl. batched `addBookmarks`), tag helpers (`normalizeTag`/`canonicalTag`/`mergeTags`), example fixtures. 95 unit tests.
-- `@gitmarks/extension-shared` (`packages/extension-shared/`) — canonical owner of the cross-browser extension code: popup, options, background, all of `src/lib/`, and the chrome/browser stub. 159 unit tests live here. Consumed by both browser shells via `workspace:*`. Uses `browser.*` via `webextension-polyfill`.
+- `@gitmarks/core` (`packages/core/`) — schemas, GitHub Contents API client with optimistic concurrency, ULID/URL helpers (incl. opt-in tracking-param stripping), pure mutation helpers (incl. batched `addBookmarks`), tag helpers (`normalizeTag`/`canonicalTag`/`mergeTags`), example fixtures. 96 unit tests.
+- `@gitmarks/extension-shared` (`packages/extension-shared/`) — canonical owner of the cross-browser extension code: popup, options, background, all of `src/lib/`, and the chrome/browser stub. 186 unit tests live here. Consumed by both browser shells via `workspace:*`. Uses `browser.*` via `webextension-polyfill`.
 - `@gitmarks/extension-chrome` (`packages/extension-chrome/`) — Chrome MV3 shell. Manifest + Vite/crxjs build + Playwright e2e (4 passing, 2 skipped — see issue history for the activeTab/Playwright limitation). Source files are thin entries that re-export from `extension-shared` via its `exports` map.
 - `@gitmarks/extension-firefox` (`packages/extension-firefox/`) — Firefox MV3 shell. Manifest + plain Vite build + manual smoke test (Playwright Firefox doesn't reliably drive WebExtensions). Targets Firefox 121+. **Firefox does NOT support `background.service_worker`** — its manifest uses an event-page background (`background.scripts` + `type: module`) running the same `background.ts` bundle; Chrome's manifest uses `service_worker` (issue #64). Load via `about:debugging` → "Load Temporary Add-on".
 - `@gitmarks/web` (`packages/web/`) — Vite + React + Tailwind SPA. List, search, tag management, bulk operations, trash, Netscape HTML export. Talks directly to GitHub via `@gitmarks/core`. Hash routing (`#/setup`, `#/`, `#/tags`, `#/trash`). Also bundled into each extension at `web/index.html` (see "Bundled web UI" below). 132 unit + component tests.
 
-Total: 386 unit + component tests across the monorepo, plus 11 Playwright e2e (9 passing, 2 skipped) in the Chrome shell. The web UI is auto-deployed to GitHub Pages by `.github/workflows/deploy-web.yml` on every push to `main` that touches `packages/web/**` or `packages/core/**`.
+Total: 414 unit + component tests across the monorepo, plus 11 Playwright e2e (9 passing, 2 skipped) in the Chrome shell. The web UI is auto-deployed to GitHub Pages by `.github/workflows/deploy-web.yml` on every push to `main` that touches `packages/web/**` or `packages/core/**`.
 
 Pending packages (in dependency order): Safari.
 
@@ -46,7 +46,7 @@ Pure TypeScript ESM library. No browser APIs, no React. Three layers:
 - **Schemas** (`src/schema/`): Zod schemas for `bookmarks.json` and `tags.json`. Inferred types (`Bookmark`, `BookmarksFile`, `Tag`, `TagsFile`).
 - **Primitives** (`src/url.ts`, `src/ulid.ts`): URL normalization (strip trailing slash, drop non-hashbang fragments, optionally strip utm_*/fbclid/gclid/msclkid/mc_* tracking params via `{ stripTrackingParams: true }`) and ULID generation. Wrappers so call sites depend on `@gitmarks/core` not `ulid` directly.
 - **Mutations** (`src/mutate.ts`): pure functions — `addBookmark`, `updateBookmark`, `softDeleteBookmark`, `gcTombstones`. Each takes a `BookmarksFile` and `nowIso`, returns a new file. **Purity is load-bearing** — `GitHubClient.update()` replays these on conflict, so they must not close over external state.
-- **GitHub client** (`src/github/client.ts`): `GitHubClient` class with `read`, `readIfChanged` (ETag-conditional), `write` (create or update), `update` (read → mutate → write with 409/422 replay). DI fetch in the constructor for testability — no `msw` needed.
+- **GitHub client** (`src/github/client.ts`): `GitHubClient` class with `read`, `readIfChanged` (ETag-conditional), `write` (create or update), `update` (read → mutate → write with 409/422 replay; the commit message may be a function of the value being written, re-evaluated on each replay, for messages that report what the mutation actually did). DI fetch in the constructor for testability — no `msw` needed.
 
 The public API is curated via `src/index.ts` (25 exports). Anything not exported is internal — never deep-import from this package.
 
@@ -57,8 +57,9 @@ Cross-browser source — owns all popup, options, background, and `src/lib/` mod
 - **Service worker** (`src/background.ts`): registers `browser.bookmarks.*` listeners, creates the periodic poll alarm, and triggers reconciliation from several top-level-registered events so it actually runs when needed: `storage.onChanged` on the settings key (setup completed / repo switched — clears the staleness stamp and reconciles immediately so existing bookmarks import without a restart), `runtime.onInstalled`, `runtime.onStartup`, and top-level eval. `runMaybeReconcile`'s 1-hour staleness guard still applies to the eval/startup paths. (Earlier versions only reconciled on cold-start eval, so existing bookmarks never imported after setup — see issue #54.)
 - **Pure libs** (`src/lib/`):
   - `settings.ts` — Zod-validated `browser.storage.local` wrapper
-  - `machine-id.ts` — 8-char Crockford base32 ID, persisted
-  - `bookmark-factory.ts` — `{url, title, machineId, nowIso, stripTrackingParams?}` → `Bookmark`
+  - `machine-id.ts` — 8-char Crockford base32 ID, persisted; `getWriteSource()` combines it with the browser label (the one place that reads `runtime.getURL`)
+  - `write-source.ts` — pure: `browserLabelFromExtensionUrl` (`moz-extension://` → `firefox`, `safari-web-extension://` → `safari`, else `chrome`) and the branded `WriteSource` string `<browser>@<machineId>`
+  - `bookmark-factory.ts` — `{url, title, source, nowIso, stripTrackingParams?}` → `Bookmark` (`added_from` = `source`)
   - `save-flow.ts` — orchestration; on first-save 404, bootstraps with empty file then retries
   - `folder-path.ts` — tree node ↔ `"Research/AI"` path conversion
   - `id-mapping.ts` — bidirectional `{ulid: chromeNodeId}` map
@@ -73,6 +74,8 @@ Cross-browser source — owns all popup, options, background, and `src/lib/` mod
   - `web-ui-link.ts` — points the popup's "Open web UI" footer link at the bundled `web/index.html` (opened via `tabs.create`; the public-site href in `popup.html` is only a fallback)
 
 **Popup save vs. SW save** (architectural decision worth noting): the popup constructs its own `GitHubClient` and calls `saveBookmark` directly in the page context. The service worker handles `browser.bookmarks.*` events and the poll alarm. The two paths don't talk via `browser.runtime.sendMessage`. This split is intentional — it makes the popup save reliable (clear page lifecycle) and keeps the SW focused on event-driven work.
+
+**Write attribution** (`added_from` + commit messages): every write names its source as `<browser>@<machineId>` — `chrome@…`, `firefox@…` or `safari@…`. The popup and the background entry call `getWriteSource()` and pass the result down; `saveBookmark`, `saveAllTabs`, `reconcile`, the listener deps (`getSource`) and `updateBookmarksOrBootstrap` all take it as an argument and never read browser globals themselves. `added_from` is set when an entry is created and never rewritten, so entries saved before this change keep `chrome@…` even if Firefox wrote them (all browsers were labelled `chrome` until then); the core schema accepts any `<browser>@<machine>`.
 
 **Popup tags** (tag-before-save): the popup reads `bookmarks.json` + `tags.json` on open (Zod-revalidated, best-effort — save works without them) for suggestions, chip colors, and already-saved detection. `saveBookmark` dedupes by normalized URL **inside the mutator** (so a 409 replay sees concurrent edits): an existing active bookmark gets its tags updated (`replaceTags: true` when the popup prefilled them, so removals stick; otherwise a union, so a save made before data loaded can't drop tags) and nothing else changes; otherwise it's added. The popup never writes `tags.json` — new tags exist only on bookmarks until the web UI's tag manager registers/colors them (one write, one commit per save). Tag names keep case; typed tags are canonicalized case-insensitively to an existing spelling. Native-tree edits patch url/title only, so gitmarks-only fields (`tags`, `notes`) survive them (regression test in `listeners.test.ts`).
 
