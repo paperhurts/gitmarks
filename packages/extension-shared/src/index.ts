@@ -30,12 +30,13 @@ export {
   __resetForTest,
   type ListenerDeps,
 } from "./lib/listeners.js";
-export { getMachineId } from "./lib/machine-id.js";
+export { getMachineId, getWriteSource } from "./lib/machine-id.js";
 export { reconcile } from "./lib/reconcile.js";
 export {
   saveBookmark,
   type PageInfo,
   type SaveOptions,
+  type SaveOutcome,
   type SaveResult,
 } from "./lib/save-flow.js";
 export {
@@ -53,3 +54,9 @@ export {
   suppress,
   suppressNode,
 } from "./lib/suppression.js";
+export {
+  browserLabel,
+  writeSource,
+  type BrowserLabel,
+  type WriteSource,
+} from "./lib/write-source.js";

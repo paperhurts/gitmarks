@@ -185,7 +185,9 @@ needs a manual pass after converting. Last pass: 2026-12-08, Safari
 
 - [ ] On any http(s) page, toolbar icon → **Save this page**. Cyan
       "✓ saved" within ~2s, popup auto-closes ~1.2s later. Entry appears
-      in `bookmarks.json` on github.com.
+      in `bookmarks.json` on github.com with `added_from: "safari@<id>"`,
+      and the commit message ends with the same `safari@<id>`. (Entries
+      saved by builds before December 2026 say `chrome@<id>`.)
 - [ ] **Save all tabs:** several http(s) tabs open → **Save all tabs** →
       `✓ saved N tabs`, one batched commit under `Session YYYY-MM-DD`.
       The very first click only shows the tab-access explanation and

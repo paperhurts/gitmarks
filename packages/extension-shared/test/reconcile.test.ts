@@ -6,11 +6,12 @@ import type {
 } from "@gitmarks/core";
 import { GitHubNotFoundError } from "@gitmarks/core";
 import { reconcile } from "../src/lib/reconcile.js";
-import { IdMap, asUlid } from "../src/lib/id-mapping.js";
+import { IdMap, asNodeId, asUlid } from "../src/lib/id-mapping.js";
+import { writeSource } from "../src/lib/write-source.js";
 
 const BAR = "bar-id";
 const OTHER = "other-id";
-const machineId = "ABCDE12F";
+const source = writeSource("chrome", "ABCDE12F");
 const nowIso = "2026-05-23T00:00:00Z";
 
 function fakeClient(over: any): GitHubClient {
@@ -55,7 +56,7 @@ describe("reconcile", () => {
     ]);
 
     const idMap = await IdMap.load();
-    await reconcile(client, idMap, BAR, OTHER, machineId, nowIso);
+    await reconcile(client, idMap, BAR, OTHER, source, nowIso);
 
     expect(browser.bookmarks.create).toHaveBeenCalledWith({
       parentId: BAR,
@@ -88,13 +89,44 @@ describe("reconcile", () => {
     ]);
 
     const idMap = await IdMap.load();
-    await reconcile(client, idMap, BAR, OTHER, machineId, nowIso);
+    await reconcile(client, idMap, BAR, OTHER, source, nowIso);
 
     expect(written).not.toBeNull();
     expect(written!.bookmarks.length).toBe(1);
     expect(written!.bookmarks[0]!.url).toBe("https://local.example/");
     expect(written!.bookmarks[0]!.added_from).toBe("chrome@ABCDE12F");
     expect(idMap.nodeForUlid(asUlid(written!.bookmarks[0]!.id))).toBe("node-1");
+  });
+
+  it("attributes uploaded bookmarks and the commit to the browser that reconciled", async () => {
+    const remote: BookmarksFile = { version: 1, updated_at: nowIso, bookmarks: [] };
+    let written: BookmarksFile | null = null;
+    const read = vi.fn(async () => ({ data: remote, sha: "s0", etag: "" }));
+    const update = vi.fn(async (_p: string, mutate: any, _message: string) => {
+      written = mutate(remote);
+      return { data: written, sha: "s1", etag: "" };
+    });
+
+    (browser.bookmarks.getTree as any).mockResolvedValueOnce([
+      { id: "root", children: [
+        { id: BAR, title: "Bookmarks Toolbar", children: [
+          { id: "node-1", parentId: BAR, title: "Local", url: "https://local.example/" },
+        ] },
+        { id: OTHER, title: "Other Bookmarks", children: [] },
+      ] },
+    ]);
+
+    await reconcile(
+      fakeClient({ read, update }),
+      await IdMap.load(),
+      BAR,
+      OTHER,
+      writeSource("firefox", "ABCDE12F"),
+      nowIso,
+    );
+
+    expect(written!.bookmarks[0]!.added_from).toBe("firefox@ABCDE12F");
+    expect(update.mock.calls[0]![2]).toBe("initial reconciliation from firefox@ABCDE12F");
   });
 
   it("does nothing when local and remote already agree by URL", async () => {
@@ -117,7 +149,7 @@ describe("reconcile", () => {
     ]);
 
     const idMap = await IdMap.load();
-    await reconcile(client, idMap, BAR, OTHER, machineId, nowIso);
+    await reconcile(client, idMap, BAR, OTHER, source, nowIso);
 
     expect(browser.bookmarks.create).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
@@ -149,7 +181,7 @@ describe("reconcile", () => {
     ]);
 
     const idMap = await IdMap.load();
-    await reconcile(client, idMap, BAR, OTHER, machineId, nowIso);
+    await reconcile(client, idMap, BAR, OTHER, source, nowIso);
 
     // The safe bookmark is uploaded; the unsafe one is silently dropped.
     expect(written).not.toBeNull();
@@ -184,7 +216,7 @@ describe("reconcile", () => {
     ]);
 
     const idMap = await IdMap.load();
-    await reconcile(client, idMap, BAR, OTHER, machineId, nowIso);
+    await reconcile(client, idMap, BAR, OTHER, source, nowIso);
 
     // No phantom mapping should have been created for the unsafe-URL remote entry.
     expect(idMap.nodeForUlid(asUlid("evil-ulid"))).toBeUndefined();
@@ -216,7 +248,7 @@ describe("reconcile", () => {
     ]);
 
     const idMap = await IdMap.load();
-    await reconcile(client, idMap, BAR, OTHER, machineId, nowIso);
+    await reconcile(client, idMap, BAR, OTHER, source, nowIso);
 
     // update() is called to push the local-only bookmark to the (empty) remote.
     expect(update).toHaveBeenCalled();
@@ -254,7 +286,7 @@ describe("reconcile", () => {
       ]));
 
       const idMap = await IdMap.load();
-      await reconcile(client, idMap, BAR, OTHER, machineId, nowIso);
+      await reconcile(client, idMap, BAR, OTHER, source, nowIso);
 
       expect(update).not.toHaveBeenCalled();
       expect(browser.bookmarks.create).not.toHaveBeenCalled();
@@ -276,11 +308,11 @@ describe("reconcile", () => {
       ];
 
       (browser.bookmarks.getTree as any).mockResolvedValueOnce(tree(local));
-      await reconcile(client, await IdMap.load(), BAR, OTHER, machineId, nowIso);
+      await reconcile(client, await IdMap.load(), BAR, OTHER, source, nowIso);
       expect(current.bookmarks).toHaveLength(2);
 
       (browser.bookmarks.getTree as any).mockResolvedValueOnce(tree(local));
-      await reconcile(client, await IdMap.load(), BAR, OTHER, machineId, nowIso);
+      await reconcile(client, await IdMap.load(), BAR, OTHER, source, nowIso);
       expect(current.bookmarks).toHaveLength(2);
       expect(update).toHaveBeenCalledTimes(1);
     });
@@ -305,9 +337,77 @@ describe("reconcile", () => {
         { id: "n2", parentId: BAR, title: "New", url: "https://new.example/" },
       ]));
 
-      await reconcile(client, await IdMap.load(), BAR, OTHER, machineId, nowIso);
+      await reconcile(client, await IdMap.load(), BAR, OTHER, source, nowIso);
       const urls = written!.bookmarks.map((b) => b.url);
       expect(urls).toEqual(["https://race.example/a", "https://new.example/"]);
+    });
+
+    describe("mapping after another device added the same URL first", () => {
+      const readFile: BookmarksFile = { version: 1, updated_at: nowIso, bookmarks: [] };
+      // What is on GitHub by the time we write: device B's entry for the URL.
+      const latest: BookmarksFile = {
+        version: 1,
+        updated_at: nowIso,
+        bookmarks: [bm({ id: "u-other", url: "https://race.example/a" })],
+      };
+      const read = vi.fn(async () => ({ data: readFile, sha: "s0", etag: "" }));
+
+      it("maps the node to the entry that is there, not to an id it never uploaded", async () => {
+        let written: BookmarksFile | null = null;
+        const update = vi.fn(async (_p: string, mutate: any) => {
+          written = mutate(latest);
+          return { data: written, sha: "s1", etag: "" };
+        });
+        (browser.bookmarks.getTree as any).mockResolvedValueOnce(tree([
+          { id: "n1", parentId: BAR, title: "A", url: "https://race.example/a/" },
+          { id: "n2", parentId: BAR, title: "New", url: "https://new.example/" },
+        ]));
+        const idMap = await IdMap.load();
+
+        await reconcile(fakeClient({ read, update }), idMap, BAR, OTHER, source, nowIso);
+
+        const uploaded = written!.bookmarks.find((b) => b.url === "https://new.example/")!;
+        expect(idMap.ulidForNode(asNodeId("n1"))).toBe("u-other");
+        expect(idMap.ulidForNode(asNodeId("n2"))).toBe(uploaded.id);
+        // Every mapping points at an entry that exists in the file.
+        const ids = new Set(written!.bookmarks.map((b) => b.id));
+        for (const node of ["n1", "n2"]) {
+          expect(ids.has(idMap.ulidForNode(asNodeId(node))!)).toBe(true);
+        }
+      });
+
+      it("writes nothing, and still maps, when the other device already added everything", async () => {
+        let passedOn: BookmarksFile | null = null;
+        const update = vi.fn(async (_p: string, mutate: any) => {
+          passedOn = mutate(latest);
+          return { data: passedOn, sha: "s1", etag: "" };
+        });
+        (browser.bookmarks.getTree as any).mockResolvedValueOnce(tree([
+          { id: "n1", parentId: BAR, title: "A", url: "https://race.example/a/" },
+        ]));
+        const idMap = await IdMap.load();
+
+        await reconcile(fakeClient({ read, update }), idMap, BAR, OTHER, source, nowIso);
+
+        expect(passedOn).toBe(latest); // same object: no commit
+        expect(idMap.ulidForNode(asNodeId("n1"))).toBe("u-other");
+      });
+
+      it("follows the replayed run when a 409 retry is what finds the other entry", async () => {
+        const update = vi.fn(async (_p: string, mutate: any) => {
+          mutate(readFile);              // attempt 1: adds our entry, then loses the race
+          const final = mutate(latest);  // attempt 2: the URL is already there
+          return { data: final, sha: "s1", etag: "" };
+        });
+        (browser.bookmarks.getTree as any).mockResolvedValueOnce(tree([
+          { id: "n1", parentId: BAR, title: "A", url: "https://race.example/a/" },
+        ]));
+        const idMap = await IdMap.load();
+
+        await reconcile(fakeClient({ read, update }), idMap, BAR, OTHER, source, nowIso);
+
+        expect(idMap.ulidForNode(asNodeId("n1"))).toBe("u-other");
+      });
     });
   });
 });

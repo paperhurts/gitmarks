@@ -22,23 +22,32 @@ const tagsFile: TagsFile = { version: 1, tags: {} };
 function setup(bookmarks: Bookmark[]) {
   const file: BookmarksFile = { version: 1, updated_at: T, bookmarks };
   let written: BookmarksFile | null = null;
+  let message: string | null = null;
   const client = {
     read: vi.fn().mockImplementation(async (path: string) => {
       if (path === "bookmarks.json") return { data: file, sha: "b", etag: '"b"' };
       return { data: tagsFile, sha: "t", etag: '"t"' };
     }),
     readIfChanged: vi.fn().mockResolvedValue(null),
-    update: vi.fn().mockImplementation(async (_p: string, mutate: (f: BookmarksFile) => BookmarksFile) => {
-      written = mutate(file);
-      return { data: written, sha: "b2", etag: '"b2"' };
-    }),
+    update: vi.fn().mockImplementation(
+      async (
+        _p: string,
+        mutate: (f: BookmarksFile) => BookmarksFile,
+        msg: string | ((next: BookmarksFile, current: BookmarksFile) => string),
+      ) => {
+        written = mutate(file);
+        // Resolved the way GitHubClient.update does: after the mutator ran.
+        message = typeof msg === "function" ? msg(written, file) : msg;
+        return { data: written, sha: "b2", etag: '"b2"' };
+      },
+    ),
   } as unknown as GitHubClient;
   render(
     <MemoryRouter>
       <ListPage client={client} />
     </MemoryRouter>,
   );
-  return { client, written: () => written };
+  return { client, written: () => written, message: () => message };
 }
 
 describe("ListPage duplicate cleanup", () => {
@@ -50,7 +59,7 @@ describe("ListPage duplicate cleanup", () => {
 
   it("asks for confirmation, then trashes the extra copies in one write", async () => {
     const user = userEvent.setup();
-    const { client, written } = setup([
+    const { client, written, message } = setup([
       bm("keep", "https://dup.example/p", "Dup", ["x"]),
       bm("d1", "https://dup.example/p/", "Dup", ["y"]),
       bm("d2", "https://dup.example/p", "Dup"),
@@ -68,6 +77,7 @@ describe("ListPage duplicate cleanup", () => {
     const active = written()!.bookmarks.filter((b) => b.deleted_at == null);
     expect(active.map((b) => b.id)).toEqual([IDS.keep, IDS.solo]);
     expect(active[0]!.tags).toEqual(["x", "y"]);
+    expect(message()).toBe("dedupe: move 2 duplicate entries to trash");
     await waitFor(() => expect(screen.queryByTestId("duplicates-notice")).not.toBeInTheDocument());
   });
 

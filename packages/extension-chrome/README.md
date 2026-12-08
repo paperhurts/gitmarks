@@ -120,8 +120,9 @@ After loading the unpacked extension and completing first-run setup:
       `(skipped M)`), then the popup auto-closes.
 - [ ] Refresh `bookmarks.json` on github.com — one batched commit adds all
       N entries under `folder: "Session YYYY-MM-DD"`.
-- [ ] Click **Save all tabs** again in the same window → `✓ saved 0 tabs
-      (skipped N)` (all already present; dedupe by URL).
+- [ ] Click **Save all tabs** again in the same window → `✓ nothing new to
+      save (skipped N)` and the button reads "Nothing new" (all already
+      present; dedupe by URL). No new commit appears in the repo.
 - [ ] First click of **Save all tabs** triggers a one-time permission prompt
       ("Read your browsing history" — the optional `tabs` permission, needed to
       read every tab's URL/title). Granting it from a popup may close the popup;
@@ -141,7 +142,10 @@ After loading the unpacked extension and completing first-run setup:
 **Native tree sync (new in v0.2):**
 - [ ] Drag any URL to your Chrome bookmarks bar. Wait ~1 second.
       Refresh `bookmarks.json` on github.com — the entry appears with
-      `folder: ""` and `added_from: "chrome@<machineId>"`.
+      `folder: ""` and `added_from: "chrome@<machineId>"` (`brave@…` or
+      `edge@…` when the extension runs in Brave or Edge — the Brave label
+      is confirmed in a real Brave; the Edge one follows Microsoft's
+      documented brand name and still needs this check run in Edge).
 - [ ] Right-click that bookmark → Edit → change the title. Wait ~1s,
       refresh GitHub. The `title` field updates and `updated_at` advances.
 - [ ] Delete the bookmark from Chrome. Refresh GitHub. The entry now
@@ -229,8 +233,10 @@ src/
   options.html / options.ts  # PAT + repo entry, validate, save
   lib/
     settings.ts           # chrome.storage.local wrapper with Zod validation
-    machine-id.ts         # generate/persist 8-char Crockford base32 id
-    bookmark-factory.ts   # {url, title, machineId, nowIso} → Bookmark (pure)
+    machine-id.ts         # generate/persist 8-char Crockford base32 id;
+                          # getWriteSource() = <browser>@<machineId>
+    write-source.ts       # browser label from the extension URL scheme (pure)
+    bookmark-factory.ts   # {url, title, source, nowIso} → Bookmark (pure)
     save-flow.ts          # popup save orchestration; 404-bootstrap-retry path
     folder-path.ts        # tree node ↔ folder path string (pure)
     id-mapping.ts         # bidirectional ulid↔chromeNodeId persisted map
@@ -284,6 +290,10 @@ extension and mock the GitHub API via Playwright route interception:
 - ✓ Options page validate against missing `bookmarks.json` (404 path)
 - ✓ `chrome.bookmarks.create` → expected PUT payload
 - ✓ Remote add seeded into the mock → bookmark appears in local tree
+- ✓ Completing setup makes the real background worker reconcile; its
+  commits and the uploaded entry's `added_from` carry
+  `chrome@<machineId>` (`attribution.spec.ts`, GitHub mocked on the
+  worker's fetch)
 - ⊘ Save flow via popup → GitHub PUT (skipped: depended on the dropped
   `tabs` permission fallback; the save-flow logic is fully covered by
   unit tests)

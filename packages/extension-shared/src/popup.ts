@@ -9,7 +9,7 @@ import {
   type TagsFile,
 } from "@gitmarks/core";
 import { loadSettings, SettingsCorruptError } from "./lib/settings.js";
-import { getMachineId } from "./lib/machine-id.js";
+import { getWriteSource } from "./lib/machine-id.js";
 import {
   saveBookmark,
   saveAllTabs,
@@ -27,6 +27,7 @@ import {
   createTabAccessPrimer,
   isSafariExtensionUrl,
 } from "./lib/tab-access-note.js";
+import { countTabsWithoutAddress } from "./lib/tab-addresses.js";
 import type { LastErrorRecord } from "./lib/background-core.js";
 
 const root = document.getElementById("root");
@@ -211,11 +212,11 @@ async function render(): Promise<void> {
     status.textContent = "";
     let result: SaveResult;
     try {
-      const machineId = await getMachineId();
+      const source = await getWriteSource();
       result = await saveBookmark(
         makeClient(),
         { url: tab.url!, title: tab.title ?? tab.url! },
-        machineId,
+        source,
         new Date().toISOString(),
         {
           stripTrackingParams: settings.stripTrackingParams,
@@ -259,10 +260,14 @@ async function render(): Promise<void> {
     status.className = "";
     status.textContent = "";
     let result: SaveAllTabsResult;
+    // Tabs that came back with no address, so they could not be considered;
+    // the result line mentions them instead of just "no tabs to save".
+    let unreadableTabs = 0;
     try {
-      const machineId = await getMachineId();
+      const source = await getWriteSource();
       // currentWindow only — cross-window is out of scope.
       const tabs = await browser.tabs.query({ currentWindow: true });
+      unreadableTabs = countTabsWithoutAddress(tabs);
       // Only real web pages. isSafeBookmarkUrl (the XSS guard) also allows
       // chrome:/about:/extension schemes, but those aren't useful bookmarks —
       // so restrict the batch to http(s) here. saveAllTabs still applies the
@@ -274,7 +279,7 @@ async function render(): Promise<void> {
         )
         .map((t) => ({ url: t.url, title: t.title ?? t.url }));
       const nowIso = new Date().toISOString();
-      result = await saveAllTabs(makeClient(), pages, machineId, nowIso, {
+      result = await saveAllTabs(makeClient(), pages, source, nowIso, {
         stripTrackingParams: settings.stripTrackingParams,
         folder: `Session ${nowIso.slice(0, 10)}`,
         tags: [...tagInput.tags],
@@ -286,7 +291,7 @@ async function render(): Promise<void> {
         message: err instanceof Error ? err.message : String(err),
       };
     }
-    applySaveAllResult(saveAllBtn, status, result);
+    applySaveAllResult(saveAllBtn, status, result, { unreadableTabs });
   });
 }
 

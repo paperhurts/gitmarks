@@ -1,5 +1,6 @@
 import type { Bookmark, BookmarksFile } from "@gitmarks/core";
 import { normalizeUrl, updateBookmarks } from "@gitmarks/core";
+import { activeCount, type CommitMessage } from "./bulk-mutations.js";
 
 type Mutator = (file: BookmarksFile) => BookmarksFile;
 
@@ -67,7 +68,9 @@ function unionTags(lists: string[][]): string[] {
  * rest are soft-deleted (tombstones), so every device's next poll removes its
  * local copies and the 30-day GC eventually drops them from the file.
  *
- * Pure: safe to replay inside client.update on a 409.
+ * Pure: safe to replay inside client.update on a 409. Returns the file itself
+ * when there is nothing to collapse (another device already did it), which
+ * makes GitHubClient.update skip the write.
  */
 export function dedupeBookmarks(nowIso: string): Mutator {
   return (file) => {
@@ -83,6 +86,11 @@ export function dedupeBookmarks(nowIso: string): Mutator {
       }
       for (const b of rest) patches.push({ id: b.id, patch: { deleted_at: nowIso } });
     }
+    if (patches.length === 0) return file;
     return updateBookmarks(file, patches, nowIso);
   };
 }
+
+/** For `dedupeBookmarks`: how many duplicate entries this write moved to the trash. */
+export const dedupeMessage: CommitMessage = (next, current) =>
+  `dedupe: move ${activeCount(current) - activeCount(next)} duplicate entries to trash`;

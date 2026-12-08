@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Bookmark, BookmarksFile } from "@gitmarks/core";
-import { dedupeBookmarks, findDuplicates } from "../src/lib/dedupe.js";
+import { dedupeBookmarks, dedupeMessage, findDuplicates } from "../src/lib/dedupe.js";
 
 const NOW = "2026-11-08T00:00:00Z";
 const OLD = "2026-01-01T00:00:00Z";
@@ -57,6 +57,25 @@ describe("dedupeBookmarks", () => {
   it("is a no-op on a file without duplicates", () => {
     const f = file([bm({ id: "1" }), bm({ id: "2", url: "https://b.example/" })]);
     expect(dedupeBookmarks(NOW)(f).bookmarks).toEqual(f.bookmarks);
+  });
+
+  it("hands the file back untouched when there is nothing to collapse", () => {
+    // e.g. another device already cleaned up. The very same object makes
+    // GitHubClient.update() skip the write.
+    const f = file([bm({ id: "1" }), bm({ id: "2", url: "https://b.example/" })]);
+    expect(dedupeBookmarks(NOW)(f)).toBe(f);
+  });
+
+  it("its commit message counts the entries this write moved to trash", () => {
+    const f = file([
+      bm({ id: "keep" }),
+      bm({ id: "d1" }),
+      bm({ id: "d2" }),
+      bm({ id: "already", deleted_at: OLD }),
+      bm({ id: "other", url: "https://other.example/" }),
+    ]);
+    const next = dedupeBookmarks(NOW)(f);
+    expect(dedupeMessage(next, f)).toBe("dedupe: move 2 duplicate entries to trash");
   });
 
   // Real-world size from the pre-#84 duplication. No wall-clock assertion:

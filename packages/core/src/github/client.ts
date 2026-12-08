@@ -91,10 +91,19 @@ export class GitHubClient {
     }
   }
 
+  /**
+   * Always a network read. GitHub marks contents responses
+   * `Cache-Control: private, max-age=60`, so with the default cache mode a
+   * browser may answer from its HTTP cache with a file up to a minute old.
+   * `update()` relies on this read being current: it can decide "nothing to
+   * change" without ever writing (so no 409 would catch a stale copy), and
+   * after a 409 it must see the new sha or every retry fails the same way.
+   */
   async read<T>(path: string): Promise<ReadResult<T>> {
     const res = await this.fetchImpl(this.contentsUrl(path), {
       method: "GET",
       headers: this.headers(),
+      cache: "no-store",
     });
     this.throwForStatus(res, path);
     return this.parseRead<T>(res, path);
@@ -107,6 +116,9 @@ export class GitHubClient {
     const res = await this.fetchImpl(this.contentsUrl(path), {
       method: "GET",
       headers: this.headers({ "If-None-Match": etag }),
+      // Browsers already bypass their cache for a request that carries its
+      // own If-None-Match; stated here so the 304 always comes from GitHub.
+      cache: "no-store",
     });
     if (res.status === 304) return null;
     this.throwForStatus(res, path);
@@ -200,11 +212,21 @@ export class GitHubClient {
    * data and returns the next value. On a 409 (someone else wrote first),
    * the client re-reads and calls `mutate` again against the fresh data —
    * which is only safe if `mutate` does not close over stale state.
+   *
+   * `message` may be a function of the value about to be written (and the
+   * value it replaces), for commit messages that describe what the mutation
+   * actually did (e.g. how many entries it added). It is called after
+   * `mutate` on every attempt, so a replay gets a message that matches the
+   * replayed result.
+   *
+   * If `mutate` returns the very value it was given (`===`), there is nothing
+   * to change: no write is made, so the history gets no empty commit, and the
+   * result is the file as just read.
    */
   async update<T>(
     path: string,
     mutate: (current: T) => T,
-    message: string,
+    message: string | ((next: T, current: T) => string),
     opts: { maxAttempts?: number; baseDelayMs?: number } = {},
   ): Promise<ReadResult<T>> {
     const maxAttempts = opts.maxAttempts ?? 3;
@@ -214,8 +236,11 @@ export class GitHubClient {
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const current = await this.read<T>(path);
       const next = mutate(current.data);
+      if (next === current.data) return current;
+      const commitMessage =
+        typeof message === "function" ? message(next, current.data) : message;
       try {
-        const written = await this.write<T>(path, next, message, {
+        const written = await this.write<T>(path, next, commitMessage, {
           prevSha: current.sha,
         });
         return { data: next, sha: written.sha, etag: written.etag };

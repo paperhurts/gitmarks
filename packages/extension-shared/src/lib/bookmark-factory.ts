@@ -1,10 +1,12 @@
 import type { Bookmark } from "@gitmarks/core";
 import { newUlid, normalizeUrl, isSafeBookmarkUrl, normalizeTag, mergeTags } from "@gitmarks/core";
+import type { WriteSource } from "./write-source.js";
 
 export interface BuildBookmarkInput {
   url: string;
   title: string;
-  machineId: string;
+  /** `<browser>@<machineId>` of this install; stored as `added_from`. */
+  source: WriteSource;
   nowIso: string;
   /** Strip tracking params (utm_, fbclid, gclid, etc.) at save time. Default false. */
   stripTrackingParams?: boolean;
@@ -34,7 +36,7 @@ export function buildBookmark(input: BuildBookmarkInput): Bookmark {
     tags: cleanTags(input.tags ?? []),
     added_at: input.nowIso,
     updated_at: input.nowIso,
-    added_from: `chrome@${input.machineId}`,
+    added_from: input.source,
     deleted_at: null,
     notes: null,
   };
