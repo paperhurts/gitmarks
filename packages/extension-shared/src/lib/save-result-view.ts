@@ -46,29 +46,45 @@ export function applySaveResult(
  * Mirrors applySaveResult, but the success line reports counts (saved, and
  * how many were skipped as unsafe or duplicate). Issue #46. When nothing was
  * saved it says so, instead of "saved 0 tabs" under a "Saved ✓" button.
+ *
+ * `unreadableTabs` is how many tabs in the window came back without an
+ * address. Safari only reveals a tab's address for websites the extension has
+ * been granted, so there "nothing to save" can really mean "not allowed to
+ * look" — which needs saying, because the user can fix it.
  */
 export function applySaveAllResult(
   allBtn: HTMLButtonElement,
   status: HTMLElement,
   result: SaveAllTabsResult,
-  options: { closePopup?: () => void; closeDelayMs?: number } = {},
+  options: { closePopup?: () => void; closeDelayMs?: number; unreadableTabs?: number } = {},
 ): void {
-  const { closePopup = () => window.close(), closeDelayMs = 1200 } = options;
+  const { closePopup = () => window.close(), closeDelayMs = 1200, unreadableTabs = 0 } = options;
   if (result.ok) {
-    status.className = "ok";
     const skipped = result.skippedUnsafe + result.skippedDuplicate;
     const skippedNote = skipped > 0 ? ` (skipped ${skipped})` : "";
+    const hidden = `${unreadableTabs} ${unreadableTabs === 1 ? "tab" : "tabs"}`;
+    if (result.saved === 0 && skipped === 0 && unreadableTabs > 0) {
+      // Nothing was readable. Not a success, and not something to auto-close
+      // on: say what to do and let them retry.
+      status.className = "err";
+      status.textContent = `No access to ${hidden} — allow gitmarks on those websites, then try again.`;
+      allBtn.disabled = false;
+      allBtn.textContent = "Try again";
+      return;
+    }
+    status.className = "ok";
+    const hiddenNote = unreadableTabs > 0 ? `; no access to ${hidden}` : "";
     if (result.saved === 0 && skipped === 0) {
       // The window had no saveable (http/https) tab at all.
       status.textContent = "no tabs to save";
       allBtn.textContent = "Nothing to save";
     } else if (result.saved === 0) {
       // Every saveable tab was already bookmarked.
-      status.textContent = `✓ nothing new to save${skippedNote}`;
+      status.textContent = `✓ nothing new to save${skippedNote}${hiddenNote}`;
       allBtn.textContent = "Nothing new";
     } else {
       const tabWord = result.saved === 1 ? "tab" : "tabs";
-      status.textContent = `✓ saved ${result.saved} ${tabWord}${skippedNote}`;
+      status.textContent = `✓ saved ${result.saved} ${tabWord}${skippedNote}${hiddenNote}`;
       allBtn.textContent = "Saved ✓";
     }
     allBtn.classList.add("done");

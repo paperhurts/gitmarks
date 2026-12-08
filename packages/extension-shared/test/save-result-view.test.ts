@@ -141,6 +141,50 @@ describe("applySaveAllResult", () => {
     expect(saveBtn.textContent).toBe("Nothing to save");
   });
 
+  describe("tabs whose address the browser withheld (Safari, per-website access)", () => {
+    it("when none could be read: says access is missing, offers a retry, and stays open", () => {
+      const { saveBtn, status } = makeDom();
+      const closePopup = vi.fn();
+      applySaveAllResult(
+        saveBtn,
+        status,
+        { ok: true, saved: 0, skippedUnsafe: 0, skippedDuplicate: 0, total: 0 },
+        { closePopup, unreadableTabs: 3 },
+      );
+      expect(status.className).toBe("err");
+      expect(status.textContent).toBe("No access to 3 tabs — allow gitmarks on those websites, then try again.");
+      expect(saveBtn.disabled).toBe(false);
+      expect(saveBtn.textContent).toBe("Try again");
+      expect(saveBtn.classList.contains("done")).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(closePopup).not.toHaveBeenCalled();
+    });
+
+    it("when some were saved: reports the save and mentions the rest", () => {
+      const { saveBtn, status } = makeDom();
+      applySaveAllResult(
+        saveBtn,
+        status,
+        { ok: true, saved: 2, skippedUnsafe: 0, skippedDuplicate: 1, total: 3 },
+        { closePopup: vi.fn(), unreadableTabs: 1 },
+      );
+      expect(status.className).toBe("ok");
+      expect(status.textContent).toBe("✓ saved 2 tabs (skipped 1); no access to 1 tab");
+      expect(saveBtn.textContent).toBe("Saved ✓");
+    });
+
+    it("when the readable ones were all saved already: mentions the rest too", () => {
+      const { saveBtn, status } = makeDom();
+      applySaveAllResult(
+        saveBtn,
+        status,
+        { ok: true, saved: 0, skippedUnsafe: 0, skippedDuplicate: 2, total: 2 },
+        { closePopup: vi.fn(), unreadableTabs: 4 },
+      );
+      expect(status.textContent).toBe("✓ nothing new to save (skipped 2); no access to 4 tabs");
+    });
+  });
+
   it("on failure: surfaces the message and re-enables the button", () => {
     const { saveBtn, status } = makeDom();
     const closePopup = vi.fn();
