@@ -217,6 +217,43 @@ describe("listeners", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it("keeps an event that arrives while a fully suppressed batch is being flushed", async () => {
+    let written: BookmarksFile | null = null;
+    const update = vi.fn(async (_p: string, mutate: any) => {
+      written = mutate({ version: 1, updated_at: "x", bookmarks: [] });
+      return { data: written, sha: "s", etag: "" };
+    });
+    const idMap = await IdMap.load();
+    // Runs once, in the middle of the first flush (while it awaits its deps).
+    let duringFlush: (() => void) | null = null;
+
+    registerListeners({
+      getClient: async () => fakeClient({ update }),
+      getIdMap: async () => {
+        duringFlush?.();
+        duringFlush = null;
+        return idMap;
+      },
+      getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+      getSource: async () => source,
+    });
+    const createListener = (browser.bookmarks.onCreated.addListener as any).mock.calls[0]![0];
+
+    // The echo of a remote change we just applied: suppressed.
+    suppress("https://echo.example/");
+    createListener("node-echo", { id: "node-echo", parentId: BAR, title: "Echo", url: "https://echo.example/" });
+    // The user bookmarks a page while that batch is being flushed.
+    duringFlush = () =>
+      createListener("node-user", { id: "node-user", parentId: BAR, title: "Mine", url: "https://user.example/" });
+
+    await flushPending();
+    expect(update).not.toHaveBeenCalled(); // the snapshot held only the echo
+
+    await flushPending();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(written!.bookmarks.map((b) => b.url)).toEqual(["https://user.example/"]);
+  });
+
   it("debounces: multiple rapid events → single flush", async () => {
     const update = vi.fn(async (_p: string, mutate: any) => ({ data: mutate({ version: 1, updated_at: "x", bookmarks: [] }), sha: "s", etag: "" }));
     const client = fakeClient({ update });
@@ -626,6 +663,49 @@ describe("listeners", () => {
       await flushPending();
 
       expect(update).not.toHaveBeenCalled();
+    });
+
+    it("leaves an entry another device already deleted exactly as it is", async () => {
+      const tombstoned: BookmarksFile = {
+        version: 1,
+        updated_at: "x",
+        bookmarks: [{
+          id: "gone-ulid",
+          url: "https://gone.example/",
+          title: "Gone",
+          folder: "",
+          tags: [],
+          added_at: "2026-05-01T00:00:00Z",
+          updated_at: "2026-05-02T00:00:00Z",
+          added_from: "firefox@other",
+          deleted_at: "2026-05-02T00:00:00Z",
+          notes: null,
+        }],
+      };
+      let next: BookmarksFile | null = null;
+      const update = vi.fn(async (_p: string, mutate: any) => {
+        next = mutate(tombstoned);
+        return { data: next, sha: "s", etag: "" };
+      });
+      const idMap = await IdMap.load();
+      idMap.set(asUlid("gone-ulid"), asNodeId("node-gone"));
+      registerListeners({
+        getClient: async () => fakeClient({ update }),
+        getIdMap: async () => idMap,
+        getBarOtherIds: async () => ({ bar: BAR, other: OTHER }),
+        getSource: async () => source,
+      });
+      const fireRemoved = (browser.bookmarks.onRemoved.addListener as any).mock.calls[0]![0];
+      fireRemoved("node-gone", {
+        parentId: BAR, index: 0,
+        node: { id: "node-gone", parentId: BAR, title: "Gone", url: "https://gone.example/" },
+      });
+
+      await flushPending();
+
+      // Untouched: deleted_at keeps the first device's timestamp and nothing is written.
+      expect(next).toBe(tombstoned);
+      expect(idMap.ulidForNode(asNodeId("node-gone"))).toBeUndefined();
     });
 
     it("handles a bookmarklet created and deleted before it could sync", async () => {

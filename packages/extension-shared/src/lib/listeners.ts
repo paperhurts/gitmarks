@@ -195,7 +195,9 @@ export async function flushPending(): Promise<void> {
     return true;
   });
   if (surviving.length === 0) {
-    pending = [];  // suppression dropped everything; safe to clear
+    // Suppression dropped the whole batch. Clear only that batch: events that
+    // arrived during the awaits above are behind it in the queue and must stay.
+    pending = pending.slice(batch.length);
     return;
   }
 
@@ -321,7 +323,11 @@ function applyBatch(
       // create in this batch that was skipped as unsafe. softDeleteBookmark
       // throws for a missing id, and a batch that throws stays queued and
       // fails again on every retry, blocking all later edits behind it.
-      if (!file.bookmarks.some((b) => b.id === ulid)) continue;
+      const entry = file.bookmarks.find((b) => b.id === ulid);
+      if (entry == null) continue;
+      // Already deleted by another device: tombstoning it again would only
+      // rewrite deleted_at (restarting its GC clock) under a commit of its own.
+      if (entry.deleted_at != null) continue;
       file = softDeleteBookmark(file, ulid, nowIso);
       changed.add(ulid);
     }
