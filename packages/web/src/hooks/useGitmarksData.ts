@@ -25,6 +25,9 @@ interface Schema<T> {
  * Remote files are untrusted until they pass their schema: everything that
  * comes back from GitHub (initial load, refresh, and the file a write was
  * applied to) goes through here before it is rendered or built upon.
+ *
+ * Returns the parsed copy, which holds only the fields the schema knows. Use
+ * it for rendering; never write it back (see onValidated).
  */
 function validated<T>(schema: Schema<T>, data: unknown, name: string): T {
   const parsed = schema.safeParse(data);
@@ -37,16 +40,20 @@ function validated<T>(schema: Schema<T>, data: unknown, name: string): T {
 }
 
 /**
- * Wrap a mutator so it only ever runs on a schema-valid file (a malformed
- * remote file fails the write instead of being rewritten), while keeping
- * GitHubClient.update's "same object back means nothing to write" contract:
- * parsing makes a copy, so an unchanged copy is mapped back to the original.
+ * Wrap a mutator so it only runs once the file it is given has passed its
+ * schema: a malformed remote file fails the write instead of being rewritten.
+ *
+ * The mutator gets the ORIGINAL object, not the parsed copy. Parsing drops
+ * every field the schema doesn't know, and what the mutator returns is what
+ * gets written — so mutating the copy would silently erase, for all devices,
+ * any field a newer client or a hand edit had added. Validation here is a
+ * gate, not a filter. (It also leaves GitHubClient.update's "same object back
+ * means nothing to write" contract untouched.)
  */
 function onValidated<T>(schema: Schema<T>, name: string, mutate: (f: T) => T): (current: T) => T {
   return (current) => {
-    const checked = validated(schema, current, name);
-    const next = mutate(checked);
-    return next === checked ? current : next;
+    validated(schema, current, name);
+    return mutate(current);
   };
 }
 
