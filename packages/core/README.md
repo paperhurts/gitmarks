@@ -51,8 +51,9 @@ On a 409 it re-reads and replays `mutate` against the fresh data — so
 the call. Up to 3 attempts with exponential backoff (200ms / 400ms / 800ms).
 
 The commit message can also be a function of the value about to be written
-(`(next) => string`). It is called after `mutate` on every attempt, so a
-message such as `` `add ${n} bookmark(s)` `` describes the write that landed.
+and the value it replaces (`(next, current) => string`). It is called after
+`mutate` on every attempt, so a message such as `` `add ${n} bookmark(s)` ``
+describes the write that landed.
 
 If `mutate` returns the very object it was given (`next === current`), there
 is nothing to change: `update()` makes no write (no empty commit) and resolves

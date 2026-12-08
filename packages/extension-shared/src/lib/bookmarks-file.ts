@@ -31,7 +31,7 @@ export function emptyBookmarksFile(nowIso: string): BookmarksFile {
 export async function updateBookmarksOrBootstrap(
   client: GitHubClient,
   mutateOnly: (current: BookmarksFile) => BookmarksFile,
-  message: string | ((next: BookmarksFile) => string),
+  message: string | ((next: BookmarksFile, current: BookmarksFile) => string),
   source: WriteSource,
   nowIso: string,
 ): Promise<void> {

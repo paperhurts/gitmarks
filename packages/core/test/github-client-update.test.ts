@@ -103,15 +103,15 @@ describe("GitHubClient.update", () => {
     await client.update<{ n: number }>(
       "bookmarks.json",
       (curr) => ({ n: curr.n + 1 }),
-      (next) => `set n to ${next.n}`,
+      (next, current) => `set n from ${current.n} to ${next.n}`,
       { baseDelayMs: 0 },
     );
 
     const messageOf = (call: number): string =>
       JSON.parse(fetchMock.mock.calls[call]![1]!.body as string).message;
-    expect(messageOf(1)).toBe("set n to 2");
+    expect(messageOf(1)).toBe("set n from 1 to 2");
     // The replay ran against fresh data, so its message describes that result.
-    expect(messageOf(3)).toBe("set n to 6");
+    expect(messageOf(3)).toBe("set n from 5 to 6");
   });
 
   it("skips the write when mutate returns its input unchanged", async () => {

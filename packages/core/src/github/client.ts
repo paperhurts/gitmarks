@@ -201,10 +201,11 @@ export class GitHubClient {
    * the client re-reads and calls `mutate` again against the fresh data —
    * which is only safe if `mutate` does not close over stale state.
    *
-   * `message` may be a function of the value about to be written, for commit
-   * messages that describe what the mutation actually did (e.g. how many
-   * entries it added). It is called after `mutate` on every attempt, so a
-   * replay gets a message that matches the replayed result.
+   * `message` may be a function of the value about to be written (and the
+   * value it replaces), for commit messages that describe what the mutation
+   * actually did (e.g. how many entries it added). It is called after
+   * `mutate` on every attempt, so a replay gets a message that matches the
+   * replayed result.
    *
    * If `mutate` returns the very value it was given (`===`), there is nothing
    * to change: no write is made, so the history gets no empty commit, and the
@@ -213,7 +214,7 @@ export class GitHubClient {
   async update<T>(
     path: string,
     mutate: (current: T) => T,
-    message: string | ((next: T) => string),
+    message: string | ((next: T, current: T) => string),
     opts: { maxAttempts?: number; baseDelayMs?: number } = {},
   ): Promise<ReadResult<T>> {
     const maxAttempts = opts.maxAttempts ?? 3;
@@ -224,7 +225,8 @@ export class GitHubClient {
       const current = await this.read<T>(path);
       const next = mutate(current.data);
       if (next === current.data) return current;
-      const commitMessage = typeof message === "function" ? message(next) : message;
+      const commitMessage =
+        typeof message === "function" ? message(next, current.data) : message;
       try {
         const written = await this.write<T>(path, next, commitMessage, {
           prevSha: current.sha,
