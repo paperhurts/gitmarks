@@ -58,6 +58,16 @@ describe("GitHubClient.read", () => {
     expect(headers.Accept).toBe("application/vnd.github+json");
   });
 
+  it("bypasses the browser HTTP cache (GitHub allows 60s of staleness)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      mockResponse(200, { content: encodeBase64Utf8("{}"), sha: "abc123", encoding: "base64" }),
+    );
+
+    await mkClient(fetchMock).read("bookmarks.json");
+
+    expect(fetchMock.mock.calls[0]![1]?.cache).toBe("no-store");
+  });
+
   it("throws GitHubAuthError on 401", async () => {
     const fetchMock = vi.fn().mockResolvedValue(mockResponse(401, {}));
     const client = mkClient(fetchMock);
@@ -110,6 +120,8 @@ describe("GitHubClient.readIfChanged", () => {
     const [, init] = fetchMock.mock.calls[0]!;
     const headers = init?.headers as Record<string, string>;
     expect(headers["If-None-Match"]).toBe('"e1"');
+    // The 304 must come from GitHub, never from a locally cached response.
+    expect(init?.cache).toBe("no-store");
   });
 
   it("returns parsed data on 200", async () => {

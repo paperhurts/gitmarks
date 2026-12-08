@@ -91,10 +91,19 @@ export class GitHubClient {
     }
   }
 
+  /**
+   * Always a network read. GitHub marks contents responses
+   * `Cache-Control: private, max-age=60`, so with the default cache mode a
+   * browser may answer from its HTTP cache with a file up to a minute old.
+   * `update()` relies on this read being current: it can decide "nothing to
+   * change" without ever writing (so no 409 would catch a stale copy), and
+   * after a 409 it must see the new sha or every retry fails the same way.
+   */
   async read<T>(path: string): Promise<ReadResult<T>> {
     const res = await this.fetchImpl(this.contentsUrl(path), {
       method: "GET",
       headers: this.headers(),
+      cache: "no-store",
     });
     this.throwForStatus(res, path);
     return this.parseRead<T>(res, path);
@@ -107,6 +116,9 @@ export class GitHubClient {
     const res = await this.fetchImpl(this.contentsUrl(path), {
       method: "GET",
       headers: this.headers({ "If-None-Match": etag }),
+      // Browsers already bypass their cache for a request that carries its
+      // own If-None-Match; stated here so the 304 always comes from GitHub.
+      cache: "no-store",
     });
     if (res.status === 304) return null;
     this.throwForStatus(res, path);

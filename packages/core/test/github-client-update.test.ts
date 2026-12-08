@@ -91,6 +91,27 @@ describe("GitHubClient.update", () => {
     expect(finalPut.sha).toBe("sha9");
   });
 
+  it("never reads from the browser HTTP cache, on the first attempt or after a 409", async () => {
+    // update() acts on what it reads: it may decide there is nothing to write
+    // (so no 409 would expose a stale copy), and after a 409 it needs the new
+    // sha. A cached read would break both.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(readBody({ n: 1 }, "sha1"))
+      .mockResolvedValueOnce(conflict())
+      .mockResolvedValueOnce(readBody({ n: 5 }, "sha9"))
+      .mockResolvedValueOnce(writeOk("sha10"));
+    const client = mkClient(fetchMock);
+
+    await client.update<{ n: number }>("bookmarks.json", (c) => ({ n: c.n + 1 }), "bump", {
+      baseDelayMs: 0,
+    });
+
+    const reads = fetchMock.mock.calls.filter(([, init]) => init?.method === "GET");
+    expect(reads).toHaveLength(2);
+    for (const [, init] of reads) expect(init?.cache).toBe("no-store");
+  });
+
   it("derives the commit message from the value each attempt writes", async () => {
     const fetchMock = vi
       .fn()
