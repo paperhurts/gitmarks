@@ -36,6 +36,7 @@ export {
   saveBookmark,
   type PageInfo,
   type SaveOptions,
+  type SaveOutcome,
   type SaveResult,
 } from "./lib/save-flow.js";
 export {

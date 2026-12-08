@@ -118,8 +118,9 @@ After loading the unpacked extension and completing first-run setup:
       `(skipped M)`), then the popup auto-closes.
 - [ ] Refresh `bookmarks.json` on github.com — one batched commit adds all
       N entries under `folder: "Session YYYY-MM-DD"`.
-- [ ] Click **Save all tabs** again in the same window → `✓ saved 0 tabs
-      (skipped N)` (all already present; dedupe by URL).
+- [ ] Click **Save all tabs** again in the same window → `✓ nothing new to
+      save (skipped N)` and the button reads "Nothing new" (all already
+      present; dedupe by URL). No new commit appears in the repo.
 - [ ] First click of **Save all tabs** triggers a one-time permission prompt
       ("Read your browsing history" — the optional `tabs` permission, needed to
       read every tab's URL/title). Granting it from a popup may close the popup;

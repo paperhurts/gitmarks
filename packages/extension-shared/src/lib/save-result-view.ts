@@ -1,4 +1,10 @@
-import type { SaveResult, SaveAllTabsResult } from "./save-flow.js";
+import type { SaveOutcome, SaveResult, SaveAllTabsResult } from "./save-flow.js";
+
+const SAVE_STATUS: Record<SaveOutcome, string> = {
+  added: "✓ saved",
+  updated: "✓ tags updated",
+  unchanged: "✓ already saved",
+};
 
 /**
  * Apply the outcome of a popup save to the button + status line.
@@ -21,7 +27,7 @@ export function applySaveResult(
   const { closePopup = () => window.close(), closeDelayMs = 1200 } = options;
   if (result.ok) {
     status.className = "ok";
-    status.textContent = result.outcome === "updated" ? "✓ tags updated" : "✓ saved";
+    status.textContent = SAVE_STATUS[result.outcome];
     saveBtn.textContent = "Saved ✓";
     saveBtn.classList.add("done");
     // Delay leaves screen-reader users time to hear the status update; a no-op
@@ -38,7 +44,8 @@ export function applySaveResult(
 /**
  * Apply the outcome of a "save all tabs" batch to its button + status line.
  * Mirrors applySaveResult, but the success line reports counts (saved, and
- * how many were skipped as unsafe or duplicate). Issue #46.
+ * how many were skipped as unsafe or duplicate). Issue #46. When nothing was
+ * saved it says so, instead of "saved 0 tabs" under a "Saved ✓" button.
  */
 export function applySaveAllResult(
   allBtn: HTMLButtonElement,
@@ -50,12 +57,16 @@ export function applySaveAllResult(
   if (result.ok) {
     status.className = "ok";
     const skipped = result.skippedUnsafe + result.skippedDuplicate;
-    const tabWord = result.saved === 1 ? "tab" : "tabs";
-    status.textContent =
-      skipped > 0
-        ? `✓ saved ${result.saved} ${tabWord} (skipped ${skipped})`
-        : `✓ saved ${result.saved} ${tabWord}`;
-    allBtn.textContent = "Saved ✓";
+    const skippedNote = skipped > 0 ? ` (skipped ${skipped})` : "";
+    if (result.saved === 0) {
+      // Every tab was already bookmarked (or there was nothing saveable).
+      status.textContent = `✓ nothing new to save${skippedNote}`;
+      allBtn.textContent = "Nothing new";
+    } else {
+      const tabWord = result.saved === 1 ? "tab" : "tabs";
+      status.textContent = `✓ saved ${result.saved} ${tabWord}${skippedNote}`;
+      allBtn.textContent = "Saved ✓";
+    }
     allBtn.classList.add("done");
     setTimeout(closePopup, closeDelayMs);
   } else {

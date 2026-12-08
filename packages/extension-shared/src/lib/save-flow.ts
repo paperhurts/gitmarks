@@ -31,10 +31,14 @@ export type SaveFailure = {
 /**
  * `added`: a new bookmark was appended. `updated`: an active bookmark with the
  * same (normalized) URL already existed, so its tags were updated instead of
- * creating a duplicate; `bookmark` is the post-update entry.
+ * creating a duplicate; `bookmark` is the post-update entry. `unchanged`: it
+ * already existed with exactly these tags, so nothing was written; `bookmark`
+ * is the entry as it stands.
  */
+export type SaveOutcome = "added" | "updated" | "unchanged";
+
 export type SaveResult =
-  | { ok: true; bookmark: Bookmark; outcome: "added" | "updated" }
+  | { ok: true; bookmark: Bookmark; outcome: SaveOutcome }
   | SaveFailure;
 
 /** Outcome of a "save all tabs" batch. `total` is the number of pages handed in. */
@@ -87,7 +91,7 @@ export async function saveBookmark(
   // Set by the final (possibly replayed) mutator run, so they describe the
   // state that actually committed.
   let saved: Bookmark = bookmark;
-  let outcome: "added" | "updated" = "added";
+  let outcome: SaveOutcome = "added";
   // A function, not a string: add-vs-update is decided inside the mutator,
   // against the file as it is on GitHub, and can differ from what the popup
   // expected (or flip on a 409 replay). update() asks for the message after
@@ -113,6 +117,14 @@ export async function saveBookmark(
         const tags = opts.replaceTags
           ? bookmark.tags
           : mergeTags(existing.tags, bookmark.tags);
+        if (tags.length === existing.tags.length && tags.every((t, i) => t === existing.tags[i])) {
+          // Already saved with exactly these tags: hand the file back untouched
+          // so nothing is written, rather than committing an "update" whose
+          // only change is a timestamp.
+          saved = existing;
+          outcome = "unchanged";
+          return current;
+        }
         saved = { ...existing, tags, updated_at: nowIso };
         outcome = "updated";
         return updateBookmark(current, existing.id, { tags }, nowIso);

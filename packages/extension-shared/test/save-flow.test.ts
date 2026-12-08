@@ -278,6 +278,84 @@ describe("saveBookmark — attribution", () => {
     expect(message()).toBe("add bookmark from chrome@ABCDE12F");
   });
 
+  describe("when the page is already saved with exactly these tags", () => {
+    const before: BookmarksFile = { ...empty, bookmarks: [savedFromChrome] };
+
+    /** Runs the mutator over `before` and keeps what it returned. */
+    function passThroughClient() {
+      let after: BookmarksFile | null = null;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const update = vi.fn(async (_p: any, mutate: (f: BookmarksFile) => BookmarksFile) => {
+        after = mutate(before);
+        return { data: after, sha: "s", etag: "" };
+      }) as any;
+      return { client: fakeClient({ update }), after: () => after };
+    }
+
+    it("hands the file back untouched and reports 'unchanged' (save made before the popup knew)", async () => {
+      const { client, after } = passThroughClient();
+
+      // No replaceTags: the popup hadn't loaded bookmarks.json yet. "dev" is
+      // already on the entry, so the union adds nothing.
+      const result = await saveBookmark(client, page, source, nowIso, { tags: ["dev"] });
+
+      // The very same object: GitHubClient.update() skips the write for that.
+      expect(after()).toBe(before);
+      expect(result).toEqual({ ok: true, outcome: "unchanged", bookmark: savedFromChrome });
+    });
+
+    it("does the same with no tags at all", async () => {
+      const { client, after } = passThroughClient();
+
+      const result = await saveBookmark(client, page, source, nowIso);
+
+      expect(after()).toBe(before);
+      expect(result.ok && result.outcome).toBe("unchanged");
+    });
+
+    it("does the same when replaceTags asks for the tags it already has", async () => {
+      const { client, after } = passThroughClient();
+
+      const result = await saveBookmark(client, page, source, nowIso, {
+        tags: ["dev"],
+        replaceTags: true,
+      });
+
+      expect(after()).toBe(before);
+      expect(result.ok && result.outcome).toBe("unchanged");
+    });
+
+    it("still writes when replaceTags removes a tag", async () => {
+      const { client, after } = passThroughClient();
+
+      const result = await saveBookmark(client, page, source, nowIso, { tags: [], replaceTags: true });
+
+      expect(after()).not.toBe(before);
+      expect(after()!.bookmarks[0]!.tags).toEqual([]);
+      expect(result.ok && result.outcome).toBe("updated");
+    });
+
+    it("makes no commit on GitHub", async () => {
+      const fetchMock = vi.fn(async () =>
+        new Response(
+          JSON.stringify({ content: btoa(JSON.stringify(before)), sha: "sha1", encoding: "base64" }),
+          { status: 200, headers: { "content-type": "application/json", etag: '"sha1"' } },
+        ),
+      );
+      const client = new GitHubClient({
+        owner: "alice", repo: "marks", token: "t",
+        fetch: fetchMock as unknown as typeof fetch,
+      });
+
+      const result = await saveBookmark(client, page, source, nowIso, { tags: ["dev"] });
+
+      // One request: the read. No PUT follows it.
+      expect(fetchMock.mock.calls.map((call) => (call as unknown as [string, RequestInit])[1].method))
+        .toEqual(["GET"]);
+      expect(result.ok && result.outcome).toBe("unchanged");
+    });
+  });
+
   it("follows the replayed outcome when a 409 retry sees a different file", async () => {
     const messages: string[] = [];
     const update = vi.fn(

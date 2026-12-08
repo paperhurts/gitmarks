@@ -43,6 +43,17 @@ describe("applySaveResult", () => {
     expect(saveBtn.textContent).toBe("Saved ✓");
   });
 
+  it("when nothing needed saving: says it was already saved, and still closes", () => {
+    const { saveBtn, status } = makeDom();
+    const closePopup = vi.fn();
+    applySaveResult(saveBtn, status, { ...okResult, outcome: "unchanged" }, { closePopup, closeDelayMs: 1200 });
+    expect(status.className).toBe("ok");
+    expect(status.textContent).toBe("✓ already saved");
+    expect(saveBtn.textContent).toBe("Saved ✓");
+    vi.advanceTimersByTime(1200);
+    expect(closePopup).toHaveBeenCalledTimes(1);
+  });
+
   it("on failure: surfaces the message, re-enables the button, never closes", () => {
     const { saveBtn, status } = makeDom();
     const closePopup = vi.fn();
@@ -98,6 +109,35 @@ describe("applySaveAllResult", () => {
       { closePopup: vi.fn() },
     );
     expect(status.textContent).toBe("✓ saved 1 tab (skipped 3)");
+  });
+
+  it("when every tab was already saved: says nothing was new instead of 'saved 0 tabs'", () => {
+    const { saveBtn, status } = makeDom();
+    const closePopup = vi.fn();
+    applySaveAllResult(
+      saveBtn,
+      status,
+      { ok: true, saved: 0, skippedUnsafe: 0, skippedDuplicate: 4, total: 4 },
+      { closePopup, closeDelayMs: 1200 },
+    );
+    expect(status.className).toBe("ok");
+    expect(status.textContent).toBe("✓ nothing new to save (skipped 4)");
+    expect(saveBtn.textContent).toBe("Nothing new");
+    expect(saveBtn.classList.contains("done")).toBe(true);
+    vi.advanceTimersByTime(1200);
+    expect(closePopup).toHaveBeenCalledTimes(1);
+  });
+
+  it("when there was no saveable tab at all: same wording, no skipped count", () => {
+    const { saveBtn, status } = makeDom();
+    applySaveAllResult(
+      saveBtn,
+      status,
+      { ok: true, saved: 0, skippedUnsafe: 0, skippedDuplicate: 0, total: 0 },
+      { closePopup: vi.fn() },
+    );
+    expect(status.textContent).toBe("✓ nothing new to save");
+    expect(saveBtn.textContent).toBe("Nothing new");
   });
 
   it("on failure: surfaces the message and re-enables the button", () => {
