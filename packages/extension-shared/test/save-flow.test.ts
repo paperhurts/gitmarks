@@ -186,53 +186,120 @@ describe("saveBookmark — tags and URL dedupe", () => {
 describe("saveBookmark — attribution", () => {
   const empty: BookmarksFile = { version: 1, updated_at: "x", bookmarks: [] };
 
+  type CommitMessage = string | ((next: BookmarksFile) => string);
+
+  /** Resolve a commit message the way GitHubClient.update does: after the mutator ran. */
+  function resolveMessage(message: CommitMessage, next: BookmarksFile): string {
+    return typeof message === "function" ? message(next) : message;
+  }
+
   function capturingClient(initial: BookmarksFile) {
     let committed: BookmarksFile | null = null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const update = vi.fn(async (_p: any, mutate: (f: BookmarksFile) => BookmarksFile, _message: unknown) => {
-      committed = mutate(initial);
-      return { data: committed, sha: "s", etag: "" };
-    }) as any;
-    return { client: fakeClient({ update }), committed: () => committed!, update };
+    let message: string | null = null;
+    const update = vi.fn(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      async (_p: any, mutate: (f: BookmarksFile) => BookmarksFile, msg: CommitMessage) => {
+        committed = mutate(initial);
+        message = resolveMessage(msg, committed);
+        return { data: committed, sha: "s", etag: "" };
+      },
+    ) as any;
+    return {
+      client: fakeClient({ update }),
+      committed: () => committed!,
+      message: () => message!,
+    };
   }
 
   it.each(["chrome", "firefox", "safari"] as const)(
     "records a save made in %s as %s@<machineId> in added_from and the commit message",
     async (browserLabel) => {
-      const { client, committed, update } = capturingClient(empty);
+      const { client, committed, message } = capturingClient(empty);
 
       await saveBookmark(client, page, writeSource(browserLabel, "ABCDE12F"), nowIso);
 
       expect(committed().bookmarks[0]!.added_from).toBe(`${browserLabel}@ABCDE12F`);
-      expect(update.mock.calls[0]![2]).toBe(`add bookmark from ${browserLabel}@ABCDE12F`);
+      expect(message()).toBe(`add bookmark from ${browserLabel}@ABCDE12F`);
       expect(() => bookmarksFileSchema.parse(committed())).not.toThrow();
     },
   );
 
+  const savedFromChrome = {
+    id: "01J0000000000000000000000A",
+    url: "https://example.com/",
+    title: "Example",
+    folder: "",
+    tags: ["dev"],
+    added_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    added_from: "chrome@OTHER",
+    deleted_at: null,
+    notes: null,
+  };
+
   it("names the updating browser in a tag-update commit without rewriting added_from", async () => {
-    const savedFromChrome = {
-      id: "01J0000000000000000000000A",
-      url: "https://example.com/",
-      title: "Example",
-      folder: "",
-      tags: ["dev"],
-      added_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-01T00:00:00Z",
-      added_from: "chrome@OTHER",
-      deleted_at: null,
-      notes: null,
-    };
-    const { client, committed, update } = capturingClient({ ...empty, bookmarks: [savedFromChrome] });
+    const { client, committed, message } = capturingClient({ ...empty, bookmarks: [savedFromChrome] });
 
     await saveBookmark(client, page, writeSource("safari", "ABCDE12F"), nowIso, {
       tags: ["dev", "docs"],
       replaceTags: true,
     });
 
-    expect(update.mock.calls[0]![2]).toBe("update bookmark tags from safari@ABCDE12F");
+    expect(message()).toBe("update bookmark tags from safari@ABCDE12F");
     // added_from says where the bookmark was first saved; a later edit from
     // another browser must not relabel it.
     expect(committed().bookmarks[0]!.added_from).toBe("chrome@OTHER");
+  });
+
+  it("says 'update bookmark tags' when the URL turns out to be saved already", async () => {
+    // The popup saved before it had loaded bookmarks.json, so it didn't ask to
+    // replace tags — but the mutator finds the entry and only merges tags.
+    const { client, committed, message } = capturingClient({ ...empty, bookmarks: [savedFromChrome] });
+
+    const result = await saveBookmark(client, page, source, nowIso, { tags: ["docs"] });
+
+    expect(result.ok && result.outcome).toBe("updated");
+    expect(committed().bookmarks).toHaveLength(1);
+    expect(message()).toBe("update bookmark tags from chrome@ABCDE12F");
+  });
+
+  it("says 'add bookmark' when the entry the popup meant to update is gone", async () => {
+    // The popup prefilled tags from an entry that another device has since
+    // deleted, so this save creates the bookmark again.
+    const { client, committed, message } = capturingClient(empty);
+
+    const result = await saveBookmark(client, page, source, nowIso, {
+      tags: ["dev"],
+      replaceTags: true,
+    });
+
+    expect(result.ok && result.outcome).toBe("added");
+    expect(committed().bookmarks).toHaveLength(1);
+    expect(message()).toBe("add bookmark from chrome@ABCDE12F");
+  });
+
+  it("follows the replayed outcome when a 409 retry sees a different file", async () => {
+    const messages: string[] = [];
+    const update = vi.fn(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      async (_p: any, mutate: (f: BookmarksFile) => BookmarksFile, msg: CommitMessage) => {
+        // Attempt 1 loses the race; by attempt 2 another device has saved the page.
+        const first = mutate(empty);
+        messages.push(resolveMessage(msg, first));
+        const second = mutate({ ...empty, bookmarks: [savedFromChrome] });
+        messages.push(resolveMessage(msg, second));
+        return { data: second, sha: "s", etag: "" };
+      },
+    ) as any;
+
+    const result = await saveBookmark(fakeClient({ update }), page, source, nowIso, { tags: ["docs"] });
+
+    expect(messages).toEqual([
+      "add bookmark from chrome@ABCDE12F",
+      "update bookmark tags from chrome@ABCDE12F",
+    ]);
+    // What the popup reports and the commit that landed agree.
+    expect(result.ok && result.outcome).toBe("updated");
   });
 
   it("names the browser in the bootstrap commit on a first save", async () => {

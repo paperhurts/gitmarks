@@ -84,14 +84,18 @@ export async function saveBookmark(
       ? { stripTrackingParams: opts.stripTrackingParams }
       : {}),
   });
-  const commitMsg = opts.replaceTags
-    ? `update bookmark tags from ${source}`
-    : `add bookmark from ${source}`;
-
   // Set by the final (possibly replayed) mutator run, so they describe the
   // state that actually committed.
   let saved: Bookmark = bookmark;
   let outcome: "added" | "updated" = "added";
+  // A function, not a string: add-vs-update is decided inside the mutator,
+  // against the file as it is on GitHub, and can differ from what the popup
+  // expected (or flip on a 409 replay). update() asks for the message after
+  // each mutator run, so the commit says what that run did.
+  const commitMsg = (): string =>
+    outcome === "updated"
+      ? `update bookmark tags from ${source}`
+      : `add bookmark from ${source}`;
   try {
     await updateBookmarksOrBootstrap(
       client,
