@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { getMachineId, getWriteSource } from "../src/lib/machine-id.js";
 
 describe("machine-id", () => {
@@ -32,5 +32,40 @@ describe("getWriteSource", () => {
 
     expect(browser.runtime.getURL).toHaveBeenCalledWith("");
     expect(source).toBe(`${label}@${await getMachineId()}`);
+  });
+});
+
+describe("getWriteSource on Chromium browsers", () => {
+  function stubBrands(brands: string[]): void {
+    Object.defineProperty(globalThis.navigator, "userAgentData", {
+      configurable: true,
+      value: { brands: brands.map((brand) => ({ brand, version: "140" })) },
+    });
+  }
+  afterEach(() => {
+    delete (globalThis.navigator as { userAgentData?: unknown }).userAgentData;
+  });
+
+  it.each([
+    [["Chromium", "Google Chrome"], "chrome"],
+    [["Chromium", "Brave"], "brave"],
+    [["Chromium", "Microsoft Edge"], "edge"],
+  ])("with brands %j labels the install %s@<machineId>", async (brands, label) => {
+    stubBrands(brands);
+
+    expect(await getWriteSource()).toBe(`${label}@${await getMachineId()}`);
+  });
+
+  it("is chrome when the browser has no userAgentData at all", async () => {
+    expect(await getWriteSource()).toBe(`chrome@${await getMachineId()}`);
+  });
+
+  it("ignores malformed brand entries", async () => {
+    Object.defineProperty(globalThis.navigator, "userAgentData", {
+      configurable: true,
+      value: { brands: [{}, { brand: 7 }, { brand: "Brave" }] },
+    });
+
+    expect(await getWriteSource()).toBe(`brave@${await getMachineId()}`);
   });
 });

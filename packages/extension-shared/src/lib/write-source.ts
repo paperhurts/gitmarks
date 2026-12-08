@@ -1,16 +1,28 @@
-/** The browsers gitmarks ships an extension shell for. */
-export type BrowserLabel = "chrome" | "firefox" | "safari";
+/** The browsers a write can be attributed to. */
+export type BrowserLabel = "chrome" | "firefox" | "safari" | "brave" | "edge";
 
 /**
- * Which browser this extension is running in, read from the scheme of its own
- * base URL (`browser.runtime.getURL("")`): Firefox serves extension pages from
- * `moz-extension://`, Safari from `safari-web-extension://`. Everything else
- * (`chrome-extension://`, which Chromium derivatives such as Brave and Edge
- * share) is "chrome".
+ * Which browser this extension is running in.
+ *
+ * `extensionUrl` is the extension's own base URL (`browser.runtime.getURL("")`):
+ * Firefox serves extension pages from `moz-extension://`, Safari from
+ * `safari-web-extension://`. Everything else is a Chromium browser, and those
+ * all share `chrome-extension://`, so they are told apart by `uaBrands` — the
+ * brand names from `navigator.userAgentData.brands`, which Brave and Edge add
+ * their own name to. Anything unrecognised is "chrome".
+ *
+ * Brands are used rather than `navigator.brave` because one install must
+ * always get one label, and brands are readable in both the popup and the
+ * background worker.
  */
-export function browserLabelFromExtensionUrl(extensionUrl: string): BrowserLabel {
+export function browserLabel(
+  extensionUrl: string,
+  uaBrands: readonly string[] = [],
+): BrowserLabel {
   if (extensionUrl.startsWith("moz-extension://")) return "firefox";
   if (extensionUrl.startsWith("safari-web-extension://")) return "safari";
+  if (uaBrands.includes("Brave")) return "brave";
+  if (uaBrands.includes("Microsoft Edge")) return "edge";
   return "chrome";
 }
 

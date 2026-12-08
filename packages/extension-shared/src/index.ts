@@ -55,7 +55,7 @@ export {
   suppressNode,
 } from "./lib/suppression.js";
 export {
-  browserLabelFromExtensionUrl,
+  browserLabel,
   writeSource,
   type BrowserLabel,
   type WriteSource,
