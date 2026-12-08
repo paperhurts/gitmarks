@@ -285,6 +285,10 @@ extension and mock the GitHub API via Playwright route interception:
 - ✓ Options page validate against missing `bookmarks.json` (404 path)
 - ✓ `chrome.bookmarks.create` → expected PUT payload
 - ✓ Remote add seeded into the mock → bookmark appears in local tree
+- ✓ Completing setup makes the real background worker reconcile; its
+  commits and the uploaded entry's `added_from` carry
+  `chrome@<machineId>` (`attribution.spec.ts`, GitHub mocked on the
+  worker's fetch)
 - ⊘ Save flow via popup → GitHub PUT (skipped: depended on the dropped
   `tabs` permission fallback; the save-flow logic is fully covered by
   unit tests)
