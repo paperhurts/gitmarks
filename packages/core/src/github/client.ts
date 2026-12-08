@@ -205,6 +205,10 @@ export class GitHubClient {
    * messages that describe what the mutation actually did (e.g. how many
    * entries it added). It is called after `mutate` on every attempt, so a
    * replay gets a message that matches the replayed result.
+   *
+   * If `mutate` returns the very value it was given (`===`), there is nothing
+   * to change: no write is made, so the history gets no empty commit, and the
+   * result is the file as just read.
    */
   async update<T>(
     path: string,
@@ -219,6 +223,7 @@ export class GitHubClient {
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const current = await this.read<T>(path);
       const next = mutate(current.data);
+      if (next === current.data) return current;
       const commitMessage = typeof message === "function" ? message(next) : message;
       try {
         const written = await this.write<T>(path, next, commitMessage, {

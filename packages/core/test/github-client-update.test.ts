@@ -114,6 +114,42 @@ describe("GitHubClient.update", () => {
     expect(messageOf(3)).toBe("set n to 6");
   });
 
+  it("skips the write when mutate returns its input unchanged", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(readBody({ n: 1 }, "sha1"));
+    const client = mkClient(fetchMock);
+    const message = vi.fn(() => "never used");
+
+    const result = await client.update<{ n: number }>(
+      "bookmarks.json",
+      (curr) => curr,
+      message,
+    );
+
+    // The read only — no PUT, so no empty commit.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(message).not.toHaveBeenCalled();
+    expect(result).toEqual({ data: { n: 1 }, sha: "sha1", etag: '"sha1"' });
+  });
+
+  it("still writes when mutate returns an equal but new value", async () => {
+    // Only handing back the same object means "no change"; update() does not
+    // compare contents.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(readBody({ n: 1 }, "sha1"))
+      .mockResolvedValueOnce(writeOk("sha2"));
+    const client = mkClient(fetchMock);
+
+    const result = await client.update<{ n: number }>(
+      "bookmarks.json",
+      (curr) => ({ ...curr }),
+      "touch",
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.sha).toBe("sha2");
+  });
+
   it("throws GitHubConflictError after maxAttempts conflicts", async () => {
     const fetchMock = vi
       .fn()
