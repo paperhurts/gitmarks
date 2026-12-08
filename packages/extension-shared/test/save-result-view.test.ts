@@ -141,8 +141,8 @@ describe("applySaveAllResult", () => {
     expect(saveBtn.textContent).toBe("Nothing to save");
   });
 
-  describe("tabs whose address the browser withheld (Safari, per-website access)", () => {
-    it("when none could be read: says access is missing, offers a retry, and stays open", () => {
+  describe("tabs that came back with no address", () => {
+    it("when none could be read: states it without calling it an error, offers a retry, and stays open", () => {
       const { saveBtn, status } = makeDom();
       const closePopup = vi.fn();
       applySaveAllResult(
@@ -151,8 +151,12 @@ describe("applySaveAllResult", () => {
         { ok: true, saved: 0, skippedUnsafe: 0, skippedDuplicate: 0, total: 0 },
         { closePopup, unreadableTabs: 3 },
       );
-      expect(status.className).toBe("err");
-      expect(status.textContent).toBe("No access to 3 tabs — allow gitmarks on those websites, then try again.");
+      // Not styled as an error, and no claim about why: an empty tab has no
+      // address either.
+      expect(status.className).toBe("");
+      expect(status.textContent).toBe(
+        "Nothing saved: 3 tabs had no readable address. Check gitmarks' website access and try again.",
+      );
       expect(saveBtn.disabled).toBe(false);
       expect(saveBtn.textContent).toBe("Try again");
       expect(saveBtn.classList.contains("done")).toBe(false);
@@ -169,7 +173,7 @@ describe("applySaveAllResult", () => {
         { closePopup: vi.fn(), unreadableTabs: 1 },
       );
       expect(status.className).toBe("ok");
-      expect(status.textContent).toBe("✓ saved 2 tabs (skipped 1); no access to 1 tab");
+      expect(status.textContent).toBe("✓ saved 2 tabs (skipped 1); 1 tab had no readable address");
       expect(saveBtn.textContent).toBe("Saved ✓");
     });
 
@@ -181,7 +185,7 @@ describe("applySaveAllResult", () => {
         { ok: true, saved: 0, skippedUnsafe: 0, skippedDuplicate: 2, total: 2 },
         { closePopup: vi.fn(), unreadableTabs: 4 },
       );
-      expect(status.textContent).toBe("✓ nothing new to save (skipped 2); no access to 4 tabs");
+      expect(status.textContent).toBe("✓ nothing new to save (skipped 2); 4 tabs had no readable address");
     });
   });
 

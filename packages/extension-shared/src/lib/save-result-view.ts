@@ -48,9 +48,10 @@ export function applySaveResult(
  * saved it says so, instead of "saved 0 tabs" under a "Saved ✓" button.
  *
  * `unreadableTabs` is how many tabs in the window came back without an
- * address. Safari only reveals a tab's address for websites the extension has
- * been granted, so there "nothing to save" can really mean "not allowed to
- * look" — which needs saying, because the user can fix it.
+ * address (see countTabsWithoutAddress). A browser can withhold a tab's
+ * address from an extension, so "nothing to save" may really mean "could not
+ * look". The line states the number as a fact and points at website access
+ * as something to check; it does not claim that access is the cause.
  */
 export function applySaveAllResult(
   allBtn: HTMLButtonElement,
@@ -64,16 +65,18 @@ export function applySaveAllResult(
     const skippedNote = skipped > 0 ? ` (skipped ${skipped})` : "";
     const hidden = `${unreadableTabs} ${unreadableTabs === 1 ? "tab" : "tabs"}`;
     if (result.saved === 0 && skipped === 0 && unreadableTabs > 0) {
-      // Nothing was readable. Not a success, and not something to auto-close
-      // on: say what to do and let them retry.
-      status.className = "err";
-      status.textContent = `No access to ${hidden} — allow gitmarks on those websites, then try again.`;
+      // Nothing could be read. Neither a success nor an error we can name,
+      // and not something to auto-close on: state it and let them retry.
+      status.className = "";
+      status.textContent =
+        `Nothing saved: ${hidden} had no readable address. ` +
+        "Check gitmarks' website access and try again.";
       allBtn.disabled = false;
       allBtn.textContent = "Try again";
       return;
     }
     status.className = "ok";
-    const hiddenNote = unreadableTabs > 0 ? `; no access to ${hidden}` : "";
+    const hiddenNote = unreadableTabs > 0 ? `; ${hidden} had no readable address` : "";
     if (result.saved === 0 && skipped === 0) {
       // The window had no saveable (http/https) tab at all.
       status.textContent = "no tabs to save";

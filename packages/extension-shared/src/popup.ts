@@ -22,6 +22,7 @@ import { TagInput } from "./lib/tag-input.js";
 import { knownTags, suggestTags } from "./lib/tag-suggest.js";
 import { BOOKMARKS_PATH } from "./lib/bookmarks-file.js";
 import { wireWebUiLink } from "./lib/web-ui-link.js";
+import { countTabsWithoutAddress } from "./lib/tab-addresses.js";
 import type { LastErrorRecord } from "./lib/background-core.js";
 
 const root = document.getElementById("root");
@@ -245,15 +246,14 @@ async function render(): Promise<void> {
     status.className = "";
     status.textContent = "";
     let result: SaveAllTabsResult;
-    // Tabs the browser returned without an address (Safari does this for
-    // websites the extension hasn't been granted). They can't be saved, and
-    // the result line has to say so rather than "no tabs to save".
+    // Tabs that came back with no address, so they could not be considered;
+    // the result line mentions them instead of just "no tabs to save".
     let unreadableTabs = 0;
     try {
       const source = await getWriteSource();
       // currentWindow only — cross-window is out of scope.
       const tabs = await browser.tabs.query({ currentWindow: true });
-      unreadableTabs = tabs.filter((t) => t.url == null || t.url === "").length;
+      unreadableTabs = countTabsWithoutAddress(tabs);
       // Only real web pages. isSafeBookmarkUrl (the XSS guard) also allows
       // chrome:/about:/extension schemes, but those aren't useful bookmarks —
       // so restrict the batch to http(s) here. saveAllTabs still applies the
