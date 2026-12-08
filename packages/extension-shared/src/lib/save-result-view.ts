@@ -58,8 +58,12 @@ export function applySaveAllResult(
     status.className = "ok";
     const skipped = result.skippedUnsafe + result.skippedDuplicate;
     const skippedNote = skipped > 0 ? ` (skipped ${skipped})` : "";
-    if (result.saved === 0) {
-      // Every tab was already bookmarked (or there was nothing saveable).
+    if (result.saved === 0 && skipped === 0) {
+      // The window had no saveable (http/https) tab at all.
+      status.textContent = "no tabs to save";
+      allBtn.textContent = "Nothing to save";
+    } else if (result.saved === 0) {
+      // Every saveable tab was already bookmarked.
       status.textContent = `✓ nothing new to save${skippedNote}`;
       allBtn.textContent = "Nothing new";
     } else {

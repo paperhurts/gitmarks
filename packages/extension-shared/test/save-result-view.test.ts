@@ -128,7 +128,7 @@ describe("applySaveAllResult", () => {
     expect(closePopup).toHaveBeenCalledTimes(1);
   });
 
-  it("when there was no saveable tab at all: same wording, no skipped count", () => {
+  it("when there was no saveable tab at all: says so, rather than 'nothing new'", () => {
     const { saveBtn, status } = makeDom();
     applySaveAllResult(
       saveBtn,
@@ -136,8 +136,9 @@ describe("applySaveAllResult", () => {
       { ok: true, saved: 0, skippedUnsafe: 0, skippedDuplicate: 0, total: 0 },
       { closePopup: vi.fn() },
     );
-    expect(status.textContent).toBe("✓ nothing new to save");
-    expect(saveBtn.textContent).toBe("Nothing new");
+    expect(status.className).toBe("ok");
+    expect(status.textContent).toBe("no tabs to save");
+    expect(saveBtn.textContent).toBe("Nothing to save");
   });
 
   it("on failure: surfaces the message and re-enables the button", () => {

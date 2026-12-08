@@ -228,8 +228,10 @@ src/
   options.html / options.ts  # PAT + repo entry, validate, save
   lib/
     settings.ts           # chrome.storage.local wrapper with Zod validation
-    machine-id.ts         # generate/persist 8-char Crockford base32 id
-    bookmark-factory.ts   # {url, title, machineId, nowIso} → Bookmark (pure)
+    machine-id.ts         # generate/persist 8-char Crockford base32 id;
+                          # getWriteSource() = <browser>@<machineId>
+    write-source.ts       # browser label from the extension URL scheme (pure)
+    bookmark-factory.ts   # {url, title, source, nowIso} → Bookmark (pure)
     save-flow.ts          # popup save orchestration; 404-bootstrap-retry path
     folder-path.ts        # tree node ↔ folder path string (pure)
     id-mapping.ts         # bidirectional ulid↔chromeNodeId persisted map
