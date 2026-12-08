@@ -17,6 +17,7 @@ import { type IdMap, asUlid, asNodeId } from "./id-mapping.js";
 import { isSuppressed, isNodeSuppressed } from "./suppression.js";
 import { updateBookmarksOrBootstrap } from "./bookmarks-file.js";
 import { LAST_ERROR_KEY, type LastErrorRecord } from "./background-core.js";
+import { urlKey } from "./reconcile.js";
 import type { WriteSource } from "./write-source.js";
 
 const DEBOUNCE_MS = 500;
@@ -263,6 +264,41 @@ function applyBatch(
   changed: Set<string>,
 ): BookmarksFile {
   let file = initial;
+
+  // The entry each node created in this batch ended up as — its own new one,
+  // or an existing one it adopted — for the update/remove events that follow
+  // it. The id map itself only changes after a successful write (issue #19).
+  const landedAs = new Map<string, string>(); // nodeId → ulid
+  const ulidOf = (nodeId: string): string | undefined =>
+    idMap.ulidForNode(asNodeId(nodeId)) ?? landedAs.get(nodeId);
+  // Entries a node in this batch has been bound to, so two creates for one
+  // URL can't both claim the same entry.
+  const claimed = new Set<string>();
+
+  // First active entry per normalized URL, built on first use (most batches
+  // have no create) and kept in step with the edits below.
+  let byUrl: Map<string, string> | null = null;
+  const activeByUrl = (): Map<string, string> => {
+    if (byUrl == null) {
+      byUrl = new Map();
+      for (const b of file.bookmarks) {
+        if (b.deleted_at != null) continue;
+        const k = urlKey(b.url, stripTrackingParams);
+        if (k != null && !byUrl.has(k)) byUrl.set(k, b.id);
+      }
+    }
+    return byUrl;
+  };
+  // No-ops until the index has been built: it is built from `file` as it
+  // stands at that point, edits included.
+  const forgetUrl = (url: string, ulid: string): void => {
+    const k = urlKey(url, stripTrackingParams);
+    if (k != null && byUrl?.get(k) === ulid) byUrl.delete(k);
+  };
+  const rememberUrl = (key: string, ulid: string): void => {
+    if (byUrl != null && !byUrl.has(key)) byUrl.set(key, ulid);
+  };
+
   for (const event of batch) {
     if (event.kind === "create") {
       if (!isSafeBookmarkUrl(event.url)) {
@@ -273,9 +309,25 @@ function applyBatch(
       // treat duplicate create events as no-ops.
       const id = createUlids.get(event.nodeId);
       if (id == null) continue;
+      const url = normalizeUrl(event.url, { stripTrackingParams });
+      // The page may already be saved: from the popup, or by another device,
+      // and not yet mirrored into the local tree by the poll. Adding a second
+      // entry would duplicate it, so bind this node to the one that is there
+      // (as the popup save and reconcile do). If that entry already belongs
+      // to another local bookmark, this node is a local duplicate and is left
+      // alone — the first local bookmark per URL is the synced one.
+      const twinId = activeByUrl().get(url);
+      if (twinId != null) {
+        if (idMap.nodeForUlid(asUlid(twinId)) == null && !claimed.has(twinId)) {
+          toAdd.push({ ulid: twinId, nodeId: event.nodeId });
+          landedAs.set(event.nodeId, twinId);
+          claimed.add(twinId);
+        }
+        continue;
+      }
       const bm: Bookmark = {
         id,
-        url: normalizeUrl(event.url, { stripTrackingParams }),
+        url,
         title: event.title,
         folder: "",
         tags: [],
@@ -288,12 +340,11 @@ function applyBatch(
       file = addBookmark(file, bm, nowIso);
       toAdd.push({ ulid: id, nodeId: event.nodeId });
       changed.add(id);
+      landedAs.set(event.nodeId, id);
+      claimed.add(id);
+      activeByUrl().set(url, id);
     } else if (event.kind === "update") {
-      // Consult createUlids for nodes being created in this same batch (the
-      // id-map mutation is deferred until after a successful write, so it's
-      // not visible here yet — issue #19).
-      const ulid =
-        idMap.ulidForNode(asNodeId(event.nodeId)) ?? createUlids.get(event.nodeId);
+      const ulid = ulidOf(event.nodeId);
       if (ulid == null) continue;
       const existing = file.bookmarks.find((b) => b.id === ulid);
       if (existing == null) continue;
@@ -310,24 +361,28 @@ function applyBatch(
         if (event.title !== existing.title) patch.title = event.title;
       }
       if (Object.keys(patch).length === 0) continue;
+      if (patch.url != null && existing.deleted_at == null) {
+        forgetUrl(existing.url, ulid);
+        rememberUrl(patch.url, ulid);
+      }
       file = updateBookmark(file, ulid, patch, nowIso);
       changed.add(ulid);
     } else if (event.kind === "remove") {
-      const ulid =
-        idMap.ulidForNode(asNodeId(event.nodeId)) ?? createUlids.get(event.nodeId);
+      const ulid = ulidOf(event.nodeId);
       if (ulid == null) continue;
       // The local node is gone whatever the remote file says, so drop its mapping.
       toRemove.push(event.nodeId);
       // The remote entry can already be gone too: trash emptied or tombstone
-      // GC'd before this device polled, bookmarks.json edited by hand, or a
-      // create in this batch that was skipped as unsafe. softDeleteBookmark
-      // throws for a missing id, and a batch that throws stays queued and
-      // fails again on every retry, blocking all later edits behind it.
+      // GC'd before this device polled, or bookmarks.json edited by hand.
+      // softDeleteBookmark throws for a missing id, and a batch that throws
+      // stays queued and fails again on every retry, blocking all later edits
+      // behind it.
       const entry = file.bookmarks.find((b) => b.id === ulid);
       if (entry == null) continue;
       // Already deleted by another device: tombstoning it again would only
       // rewrite deleted_at (restarting its GC clock) under a commit of its own.
       if (entry.deleted_at != null) continue;
+      forgetUrl(entry.url, ulid);
       file = softDeleteBookmark(file, ulid, nowIso);
       changed.add(ulid);
     }
