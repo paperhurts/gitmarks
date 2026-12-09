@@ -22,6 +22,11 @@ import { TagInput } from "./lib/tag-input.js";
 import { knownTags, suggestTags } from "./lib/tag-suggest.js";
 import { BOOKMARKS_PATH } from "./lib/bookmarks-file.js";
 import { wireWebUiLink } from "./lib/web-ui-link.js";
+import {
+  TAB_ACCESS_NOTE_SEEN_KEY,
+  createTabAccessPrimer,
+  isSafariExtensionUrl,
+} from "./lib/tab-access-note.js";
 import { countTabsWithoutAddress } from "./lib/tab-addresses.js";
 import type { LastErrorRecord } from "./lib/background-core.js";
 
@@ -96,8 +101,14 @@ async function render(): Promise<void> {
   titleEl.textContent = tab.title ?? tab.url;
   titleEl.title = tab.title ?? tab.url;
 
-  const errStored = await browser.storage.local.get("gitmarks:lastError");
-  const lastErr = errStored["gitmarks:lastError"] as LastErrorRecord | undefined;
+  const stored = await browser.storage.local.get(["gitmarks:lastError", TAB_ACCESS_NOTE_SEEN_KEY]);
+  const lastErr = stored["gitmarks:lastError"] as LastErrorRecord | undefined;
+  // Safari only, once per install: explain its website-access prompt before
+  // the first "Save all tabs" triggers it.
+  const tabAccessPrimer = createTabAccessPrimer(
+    isSafariExtensionUrl(browser.runtime.getURL("")) && stored[TAB_ACCESS_NOTE_SEEN_KEY] !== true,
+    () => browser.storage.local.set({ [TAB_ACCESS_NOTE_SEEN_KEY]: true }),
+  );
   if (lastErr != null) {
     const banner = document.createElement("p");
     banner.className = "err";
@@ -231,6 +242,9 @@ async function render(): Promise<void> {
     // gesture (issue #68). Requesting from a popup can close the popup when
     // the prompt appears; if so the grant still sticks, and the next click
     // sees it already granted (request resolves true, no prompt) and proceeds.
+    // The primer check before it is synchronous, so the gesture is intact; when
+    // it shows its explanation this click ends here and the next one requests.
+    if (tabAccessPrimer.intercept(saveAllBtn, status)) return;
     const perm = await requestTabsPermission();
     if (!perm.granted) {
       status.className = "err";

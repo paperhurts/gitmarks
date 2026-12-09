@@ -5,6 +5,7 @@ import {
   GitHubNotFoundError,
 } from "@gitmarks/core";
 import { loadSettings, saveSettings, SettingsCorruptError, type Settings } from "./lib/settings.js";
+import { isNetworkFailureMessage, NETWORK_ERROR_MESSAGE } from "./lib/network-error.js";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -101,8 +102,8 @@ validateBtn.addEventListener("click", async () => {
       );
       return;
     }
-    if (err instanceof Error && (err.message.includes("Failed to fetch") || err.message.includes("NetworkError"))) {
-      setStatus("Network error — check your connection and try again.", "err");
+    if (err instanceof Error && isNetworkFailureMessage(err.message)) {
+      setStatus(NETWORK_ERROR_MESSAGE, "err");
       return;
     }
     setStatus(err instanceof Error ? err.message : String(err), "err");

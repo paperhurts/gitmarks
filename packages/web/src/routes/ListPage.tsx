@@ -120,7 +120,11 @@ export function ListPage({ client }: Props) {
             />
           )}
         </aside>
-        <section>
+        {/* min-w-0: a 1fr grid track won't shrink below its content's
+            min-content width, and Safari counts the rows' nowrap (truncate)
+            titles/URLs toward that — so without it one long title pushes the
+            whole column off the right edge instead of truncating. */}
+        <section className="min-w-0">
           {duplicates.extra > 0 && (
             <DuplicatesNotice
               summary={duplicates}

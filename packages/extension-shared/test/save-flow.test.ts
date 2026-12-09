@@ -98,6 +98,27 @@ describe("saveBookmark", () => {
     if (result.ok) throw new Error("unreachable");
     expect(result.kind).toBe("unknown");
   });
+
+  // fetch() rejects with a differently-worded TypeError per engine when the
+  // request never reaches GitHub; all three must map to the friendly message.
+  it.each([
+    ["Chrome", "Failed to fetch"],
+    ["Firefox", "NetworkError when attempting to fetch resource."],
+    ["Safari", "Load failed"],
+  ])("maps %s's fetch failure (%s) to the network-error message", async (_browser, raw) => {
+    const update = vi.fn(async () => {
+      throw new TypeError(raw);
+    });
+    const client = fakeClient({ update });
+
+    const result = await saveBookmark(client, page, source, nowIso);
+
+    expect(result).toEqual({
+      ok: false,
+      kind: "unknown",
+      message: "Network error — check your connection and try again.",
+    });
+  });
 });
 
 describe("saveBookmark — tags and URL dedupe", () => {
