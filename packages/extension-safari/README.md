@@ -139,7 +139,11 @@ access back afterwards: Safari → Settings → Extensions → gitmarks →
 **Ask**, Safari asks per website the next time you click the gitmarks
 icon there — a small prompt on the toolbar icon offering **Allow for One
 Day**, **Always Allow on This Website** or **Always Allow on Every
-Website…**.
+Website…**. The last one brings up a second confirmation, which says the
+extension would be able to see all your browsing history and offers
+**Always Allow on Every Website** or **Cancel**. That is the widest
+grant Safari offers; on a fresh install, saving one page at a time
+needed none of these prompts.
 
 ### Signing / distribution
 
