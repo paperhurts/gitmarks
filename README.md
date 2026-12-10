@@ -22,7 +22,8 @@ You'll need a GitHub account, a private repo, and a fine-grained personal
 access token scoped to that repo (Contents: read/write) — the extension's
 options page walks you through all of it in a couple of minutes.
 
-**Status:** v1.1.0, published on the Chrome Web Store and Firefox AMO.
+**Status:** v1.2.0. Published on the Chrome Web Store and Firefox AMO
+(each store shows the new version once its review passes).
 Save via toolbar button (with tags), save all open tabs in one action, two-way sync
 with the native bookmark tree, 5-min poll for remote changes, automatic
 conflict retry — one shared codebase across browsers. Web UI (list,
@@ -53,6 +54,11 @@ client (Safari has no `browser.bookmarks` API; macOS/Xcode build). See
 - **Remote → local pull:** edits made directly on GitHub (or from another
   device) pull into the browser on a 5-minute poll
 - **Automatic conflict resolution** via GitHub's file SHA + optimistic retry-replay
+- **Writes say where they came from** — each entry's `added_from` and every
+  commit message name the browser and install that made them (`firefox@…`,
+  `safari@…`, `chrome@…`), so your git history shows which browser did what
+- **No empty commits** — saving a page or tabs that are already saved changes
+  nothing in your repo, and the popup says so
 - **Optional tracking-param stripping** (utm_*, fbclid, gclid, …) at save time — opt-in
 - **Web UI built in** — "Open web UI" in the popup opens a copy bundled with
   the extension, already signed in with the extension's settings (no second setup)
@@ -79,14 +85,14 @@ tabs, and the web UI all work fully — see
 - **No server, ever** — clients talk to the GitHub REST API directly; your data
   is a `bookmarks.json` / `tags.json` pair in your own private repo, with git
   history as the audit log
-- 311 automated unit + component tests + 6 Playwright e2e (against real Chromium)
+- 514 automated unit + component tests + 12 Playwright e2e (against real Chromium)
 
 ## Packages
 
 | Package | Role |
 |---|---|
 | `@gitmarks/core` | Shared TypeScript library: schemas (Zod), GitHub Contents API client with optimistic concurrency, ULID + URL helpers, pure mutation helpers |
-| `@gitmarks/extension-shared` | Cross-browser extension source — popup, options, background, lib/ helpers. Consumed by the browser shells via `workspace:*`. 119 unit tests live here. |
+| `@gitmarks/extension-shared` | Cross-browser extension source — popup, options, background, lib/ helpers. Consumed by the browser shells via `workspace:*`. 252 unit tests live here. |
 | `@gitmarks/extension-chrome` | Chrome MV3 shell. Manifest + Vite/crxjs build + Playwright e2e. Thin entry files import from `extension-shared`. |
 | `@gitmarks/extension-firefox` | Firefox MV3 shell. Manifest + plain Vite build. Same source as Chrome via `extension-shared`. Load via `about:debugging`. |
 | `@gitmarks/extension-safari` | Safari shell, save-only (Safari has no `browser.bookmarks` API — no background). Popup + options from `extension-shared`; converted to an Xcode project on macOS via `safari-web-extension-converter`. |
