@@ -142,7 +142,7 @@ together.
 > The add-on is built from this monorepo with Vite. To reproduce
 > `gitmarks-firefox-X.Y.Z.zip` from the attached source zip:
 >
-> - Node.js 20 or newer (built with Node 24.11.1), pnpm 9 (built with 9.15.9)
+> - Node.js 20 or newer (built with Node 22.19.0), pnpm 9 (built with 9.0.0)
 > - `pnpm install --frozen-lockfile`
 > - `pnpm --filter @gitmarks/core build`
 > - `pnpm --filter @gitmarks/web build`
@@ -159,6 +159,38 @@ together.
 > `dangerouslySetInnerHTML` / SVG setter); gitmarks never uses
 > `dangerouslySetInnerHTML`, and the web UI renders bookmark data only as
 > React text nodes.
+
+### 1.2.0 release notes
+> **Clearer history, fewer needless commits, and sync fixes.**
+>
+> - **See which browser saved what:** each bookmark's `added_from` and every
+>   commit message now name the browser that made the change (`firefox@…`,
+>   `chrome@…`, `brave@…`) instead of always `chrome@…`. Existing entries
+>   are left as they are.
+> - **No more empty commits:** saving a page that is already saved, or a
+>   window whose tabs are all saved, no longer adds a commit to your repo.
+>   The popup says "already saved" or "nothing new to save" instead.
+> - **Fixed: duplicate entry** when you bookmarked a page with the browser's
+>   own bookmark button after saving it from the popup.
+> - **Fixed: sync could stall** after deleting a bookmark whose entry was
+>   already gone from the repo (for example after Empty trash on another
+>   device).
+> - **Fixed: "conflict" errors** when saving shortly after another device
+>   had synced. gitmarks no longer reads your bookmarks from the browser's
+>   cache.
+> - **Web UI:** the first tag can now be created in a repo that has no
+>   `tags.json`; bulk actions skip entries deleted elsewhere instead of
+>   failing; Empty trash always empties; long titles no longer push the
+>   list off the side in Safari.
+
+Plain-text version for the CWS:
+Commits and entries now name the browser that made them · no empty commits
+for pages or tabs already saved · fixes duplicate entries, stalled sync
+after some deletes, and save conflicts · web UI fixes for tags, bulk
+actions and Empty trash.
+
+Permissions, host permissions and CSP are unchanged from 1.1.0 in the
+Chrome and Firefox manifests, so users get no new permission prompt.
 
 ### 1.1.0 release notes
 > **Tags, a built-in web UI, and important sync fixes.**
