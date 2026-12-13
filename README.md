@@ -85,14 +85,14 @@ tabs, and the web UI all work fully — see
 - **No server, ever** — clients talk to the GitHub REST API directly; your data
   is a `bookmarks.json` / `tags.json` pair in your own private repo, with git
   history as the audit log
-- 514 automated unit + component tests + 12 Playwright e2e (against real Chromium)
+- 519 automated unit + component tests + 12 Playwright e2e (against real Chromium)
 
 ## Packages
 
 | Package | Role |
 |---|---|
 | `@gitmarks/core` | Shared TypeScript library: schemas (Zod), GitHub Contents API client with optimistic concurrency, ULID + URL helpers, pure mutation helpers |
-| `@gitmarks/extension-shared` | Cross-browser extension source — popup, options, background, lib/ helpers. Consumed by the browser shells via `workspace:*`. 252 unit tests live here. |
+| `@gitmarks/extension-shared` | Cross-browser extension source — popup, options, background, lib/ helpers. Consumed by the browser shells via `workspace:*`. 257 unit tests live here. |
 | `@gitmarks/extension-chrome` | Chrome MV3 shell. Manifest + Vite/crxjs build + Playwright e2e. Thin entry files import from `extension-shared`. |
 | `@gitmarks/extension-firefox` | Firefox MV3 shell. Manifest + plain Vite build. Same source as Chrome via `extension-shared`. Load via `about:debugging`. |
 | `@gitmarks/extension-safari` | Safari shell, save-only (Safari has no `browser.bookmarks` API — no background). Popup + options from `extension-shared`; converted to an Xcode project on macOS via `safari-web-extension-converter`. |

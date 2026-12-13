@@ -31,7 +31,8 @@ async function getBarOtherIds(): Promise<{ bar: string; other: string }> {
   if (root?.children == null) {
     throw new Error("unexpected bookmarks tree shape");
   }
-  // Cross-browser: Chrome uses ids "1"/"2", Firefox uses "toolbar_____"/"unfiled_____".
+  // Cross-browser: by `folderType` on Chromium 134+ (ids vary — Edge's "Other
+  // favorites" was "375"), by id on Firefox ("toolbar_____"/"unfiled_____").
   const { bar, other } = findRootIds(root.children);
   cachedBarId = bar;
   cachedOtherId = other;
